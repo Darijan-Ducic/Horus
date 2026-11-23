@@ -26,11 +26,7 @@ struct OverlayGeometry {
             return CGRect(origin: display.origin, size: .zero)
         }
         let panel = frame.standardized
-        // Drop an inset that would consume an entire axis on a very small display.
-        let requestedInset = inset.isFinite ? max(0, inset) : 0
-        let horizontalInset = requestedInset * 2 < display.width ? requestedInset : 0
-        let verticalInset = requestedInset * 2 < display.height ? requestedInset : 0
-        let bounds = display.insetBy(dx: horizontalInset, dy: verticalInset)
+        let bounds = placementBounds(in: display, inset: inset)
         let scale = min(1, panel.width > 0 ? bounds.width / panel.width : 1,
                         panel.height > 0 ? bounds.height / panel.height : 1)
         let size = CGSize(width: panel.width * scale, height: panel.height * scale)
@@ -40,6 +36,34 @@ struct OverlayGeometry {
             width: size.width,
             height: size.height
         )
+    }
+
+    /// The anchor measures available travel from bottom-left (0, 0) to top-right (1, 1).
+    static func frame(size: CGSize, anchor: CGPoint, within displayFrame: CGRect, inset: CGFloat = 24) -> CGRect {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              anchor.x.isFinite, anchor.y.isFinite, isFinite(displayFrame) else { return .zero }
+        let display = displayFrame.standardized
+        guard display.width > 0, display.height > 0 else { return .zero }
+        let fitted = clampedFrame(CGRect(origin: display.origin, size: size), within: display, inset: inset)
+        let bounds = placementBounds(in: display, inset: inset)
+        return CGRect(x: bounds.minX + unit(anchor.x) * max(0, bounds.width - fitted.width),
+                      y: bounds.minY + unit(anchor.y) * max(0, bounds.height - fitted.height),
+                      width: fitted.width, height: fitted.height)
+    }
+
+    /// Returns the anchor for a dragged frame after keeping it within its display.
+    /// An axis with no available travel uses the canonical centered value of 0.5.
+    static func anchor(for panelFrame: CGRect, within displayFrame: CGRect, inset: CGFloat = 24) -> CGPoint {
+        guard isFinite(panelFrame), isFinite(displayFrame),
+              panelFrame.standardized.width > 0, panelFrame.standardized.height > 0 else { return .zero }
+        let display = displayFrame.standardized
+        guard display.width > 0, display.height > 0 else { return .zero }
+        let fitted = clampedFrame(panelFrame, within: display, inset: inset)
+        let bounds = placementBounds(in: display, inset: inset)
+        let horizontalTravel = max(0, bounds.width - fitted.width)
+        let verticalTravel = max(0, bounds.height - fitted.height)
+        return CGPoint(x: horizontalTravel > 0 ? unit((fitted.minX - bounds.minX) / horizontalTravel) : 0.5,
+                       y: verticalTravel > 0 ? unit((fitted.minY - bounds.minY) / verticalTravel) : 0.5)
     }
 
     /// Starts the panel in the lower-right corner of the selected display.
@@ -64,6 +88,14 @@ struct OverlayGeometry {
     }
 
     private static func unit(_ value: CGFloat) -> CGFloat { min(1, max(0, value)) }
+
+    private static func placementBounds(in display: CGRect, inset: CGFloat) -> CGRect {
+        // Drop an inset that would consume an entire axis on a very small display.
+        let requestedInset = inset.isFinite ? max(0, inset) : 0
+        let horizontalInset = requestedInset * 2 < display.width ? requestedInset : 0
+        let verticalInset = requestedInset * 2 < display.height ? requestedInset : 0
+        return display.insetBy(dx: horizontalInset, dy: verticalInset)
+    }
 
     private static func isFinite(_ rect: CGRect) -> Bool {
         rect.origin.x.isFinite && rect.origin.y.isFinite && rect.width.isFinite && rect.height.isFinite

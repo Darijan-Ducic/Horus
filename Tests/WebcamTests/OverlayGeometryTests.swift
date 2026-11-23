@@ -84,6 +84,102 @@ final class OverlayGeometryTests: XCTestCase {
                    equals: CGRect(x: -344, y: -176, width: 320, height: 240))
     }
 
+    func testAnchorsReachAllFourCornersOnNegativeOriginDisplay() {
+        let display = CGRect(x: -1920, y: -200, width: 1920, height: 1080)
+        for (anchor, origin) in [(CGPoint(x: 0, y: 0), CGPoint(x: -1896, y: -176)),
+                                 (CGPoint(x: 1, y: 0), CGPoint(x: -264, y: -176)),
+                                 (CGPoint(x: 0, y: 1), CGPoint(x: -1896, y: 616)),
+                                 (CGPoint(x: 1, y: 1), CGPoint(x: -264, y: 616))] {
+            assertRect(OverlayGeometry.frame(size: CGSize(width: 240, height: 240), anchor: anchor, within: display),
+                       equals: CGRect(origin: origin, size: CGSize(width: 240, height: 240)))
+        }
+    }
+
+    func testAnchorAndFrameRoundTripAtEdgesAndInteriorPositions() {
+        let display = CGRect(x: -2560, y: 144, width: 2560, height: 1440)
+        for anchor in [CGPoint.zero, CGPoint(x: 1, y: 0), CGPoint(x: 0, y: 1),
+                       CGPoint(x: 1, y: 1), CGPoint(x: 0.23, y: 0.67), CGPoint(x: 0.5, y: 0.5)] {
+            let frame = OverlayGeometry.frame(size: CGSize(width: 320, height: 240), anchor: anchor, within: display)
+            assertPoint(OverlayGeometry.anchor(for: frame, within: display), equals: anchor)
+        }
+    }
+
+    func testFrameClampsAnchorValuesOutsideUnitInterval() {
+        let display = CGRect(x: 100, y: -500, width: 800, height: 600)
+        let frame = OverlayGeometry.frame(size: CGSize(width: 100, height: 150),
+                                          anchor: CGPoint(x: -4, y: 8), within: display)
+        assertRect(frame, equals: CGRect(x: 124, y: -74, width: 100, height: 150))
+        assertPoint(OverlayGeometry.anchor(for: frame, within: display), equals: CGPoint(x: 0, y: 1))
+    }
+
+    func testAnchorClampsDraggedFrameAndReconstructsItsVisiblePosition() {
+        let display = CGRect(x: -800, y: -400, width: 800, height: 600)
+        let dragged = CGRect(x: -10_000, y: 10_000, width: 200, height: 100)
+        let anchor = OverlayGeometry.anchor(for: dragged, within: display)
+        assertPoint(anchor, equals: CGPoint(x: 0, y: 1))
+        assertRect(OverlayGeometry.frame(size: dragged.size, anchor: anchor, within: display),
+                   equals: OverlayGeometry.clampedFrame(dragged, within: display, inset: 24))
+    }
+
+    func testOversizedPlacementPreservesAspectAndCentersAnchorOnFixedAxis() {
+        let display = CGRect(x: -200, y: 50, width: 200, height: 100)
+        let frame = OverlayGeometry.frame(size: CGSize(width: 400, height: 200),
+                                          anchor: CGPoint(x: 1, y: 0), within: display)
+        assertRect(frame, equals: CGRect(x: -128, y: 74, width: 104, height: 52))
+        XCTAssertEqual(frame.width / frame.height, 2, accuracy: 0.000_001)
+        let anchor = OverlayGeometry.anchor(for: frame, within: display)
+        assertPoint(anchor, equals: CGPoint(x: 1, y: 0.5))
+        assertRect(OverlayGeometry.frame(size: frame.size, anchor: anchor, within: display), equals: frame)
+    }
+
+    func testPlacementOnTinyDisplayUsesSameInsetFallbackAsClamping() {
+        let display = CGRect(x: -5, y: -10, width: 10, height: 20)
+        let frame = OverlayGeometry.frame(size: CGSize(width: 100, height: 100),
+                                          anchor: CGPoint(x: 1, y: 1), within: display)
+        assertRect(frame, equals: CGRect(x: -5, y: 0, width: 10, height: 10))
+        assertPoint(OverlayGeometry.anchor(for: frame, within: display), equals: CGPoint(x: 0.5, y: 1))
+    }
+
+    func testPreviewAndDesktopPreserveTheSamePlacementAnchor() {
+        let anchor = CGPoint(x: 0.8, y: 0.2)
+        let display = CGRect(x: -1920, y: -200, width: 1920, height: 1080)
+        let preview = CGRect(x: 0, y: 0, width: 480, height: 270)
+        let desktopFrame = OverlayGeometry.frame(size: CGSize(width: 220, height: 220), anchor: anchor, within: display)
+        let previewFrame = OverlayGeometry.frame(size: CGSize(width: 72, height: 72), anchor: anchor,
+                                                 within: preview, inset: 12)
+        assertPoint(OverlayGeometry.anchor(for: desktopFrame, within: display), equals: anchor)
+        assertPoint(OverlayGeometry.anchor(for: previewFrame, within: preview, inset: 12), equals: anchor)
+    }
+
+    func testPreviewBottomAnchorMapsToLowerEdgeInTopLeftCoordinates() {
+        let preview = CGRect(x: 0, y: 0, width: 480, height: 270)
+        let frame = OverlayGeometry.frame(size: CGSize(width: 72, height: 72), anchor: CGPoint(x: 1, y: 0),
+                                          within: preview, inset: 12)
+        assertPoint(CGPoint(x: frame.midX, y: preview.height - frame.midY), equals: CGPoint(x: 432, y: 222))
+    }
+
+    func testDraggingDownInPreviewDecreasesBottomLeftAnchor() {
+        let preview = CGRect(x: 0, y: 0, width: 480, height: 270)
+        let frame = OverlayGeometry.frame(size: CGSize(width: 72, height: 72), anchor: CGPoint(x: 0.5, y: 0.5),
+                                          within: preview, inset: 12)
+        // SwiftUI drag moves right/down; AppKit placement moves right/up.
+        let dragged = frame.offsetBy(dx: 96, dy: -43.5)
+        assertPoint(OverlayGeometry.anchor(for: dragged, within: preview, inset: 12),
+                    equals: CGPoint(x: 0.75, y: 0.25))
+    }
+
+    func testPlacementRejectsNonfiniteOrEmptyGeometry() {
+        let display = CGRect(x: -1920, y: -200, width: 1920, height: 1080)
+        let size = CGSize(width: 220, height: 220)
+        XCTAssertEqual(OverlayGeometry.frame(size: size, anchor: CGPoint(x: CGFloat.nan, y: 0), within: display), .zero)
+        XCTAssertEqual(OverlayGeometry.frame(size: CGSize(width: CGFloat.infinity, height: 220), anchor: .zero,
+                                             within: display), .zero)
+        XCTAssertEqual(OverlayGeometry.frame(size: size, anchor: .zero, within: .null), .zero)
+        XCTAssertEqual(OverlayGeometry.frame(size: .zero, anchor: .zero, within: display), .zero)
+        XCTAssertEqual(OverlayGeometry.anchor(for: .null, within: display), .zero)
+        XCTAssertEqual(OverlayGeometry.anchor(for: CGRect(origin: .zero, size: size), within: .zero), .zero)
+    }
+
     func testOutputSizeDownscalesLandscapeAndPortraitEqually() {
         XCTAssertEqual(OverlayGeometry.outputSize(displaySize: CGSize(width: 3840, height: 2160)),
                        CGSize(width: 2560, height: 1440))
@@ -120,6 +216,12 @@ final class OverlayGeometryTests: XCTestCase {
                       CGSize(width: CGFloat.infinity, height: 100)] {
             XCTAssertEqual(OverlayGeometry.outputSize(displaySize: input), CGSize(width: 2, height: 2))
         }
+    }
+
+    private func assertPoint(_ actual: CGPoint, equals expected: CGPoint,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(actual.x, expected.x, accuracy: 0.000_001, file: file, line: line)
+        XCTAssertEqual(actual.y, expected.y, accuracy: 0.000_001, file: file, line: line)
     }
 
     private func assertRect(_ actual: CGRect, equals expected: CGRect,

@@ -17,8 +17,8 @@ struct WebcamApp: App {
         .defaultPosition(.center)
         .commands {
             CommandGroup(replacing: .newItem) {}
-            CommandMenu("Registrazione") {
-                Button(model.isBusy ? "Interrompi registrazione" : "Avvia registrazione") {
+            CommandMenu("Recording") {
+                Button(model.isBusy ? "Stop Recording" : "Start Recording") {
                     model.toggleRecording()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
@@ -27,15 +27,15 @@ struct WebcamApp: App {
         }
 
         MenuBarExtra {
-            Button("Apri Webcam") { model.showStudio() }
+            Button("Open Webcam") { model.showStudio() }
             Divider()
-            Button(model.isBusy ? "Interrompi registrazione" : "Avvia registrazione") {
+            Button(model.isBusy ? "Stop Recording" : "Start Recording") {
                 model.toggleRecording()
             }
             .disabled(model.engine.state == .stopping)
-            Button("Apri Download") { model.openDownloads() }
+            Button("Open Downloads") { model.openDownloads() }
             Divider()
-            Button("Esci da Webcam") { NSApp.terminate(nil) }
+            Button("Quit Webcam") { NSApp.terminate(nil) }
         } label: {
             Image(systemName: model.engine.state == .recording ? "record.circle.fill" : "web.camera")
         }
