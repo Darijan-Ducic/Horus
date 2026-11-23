@@ -8,6 +8,41 @@ enum AudioGain {
         gain.isFinite ? min(2, max(0, gain)) : 1
     }
 
+    /// A disabled capture source produces no callbacks. Physical silence keeps an AAC encoder's
+    /// sample count aligned with the host-clock timeline without changing its native input format.
+    static func silence(format: CMAudioFormatDescription, frameCount: Int,
+                        at timestamp: CMTime) throws -> CMSampleBuffer {
+        guard let pointer = CMAudioFormatDescriptionGetStreamBasicDescription(format) else {
+            throw AudioGainError.unsupportedFormat
+        }
+        let stream = pointer.pointee
+        let planar = stream.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
+        let (bytesPerPlane, overflow) = frameCount.multipliedReportingOverflow(by: Int(stream.mBytesPerFrame))
+        let (length, totalOverflow) = bytesPerPlane.multipliedReportingOverflow(by: planar ? Int(stream.mChannelsPerFrame) : 1)
+        guard stream.mFormatID == kAudioFormatLinearPCM, stream.mSampleRate > 0,
+              stream.mSampleRate <= Double(Int32.max), frameCount > 0,
+              stream.mFormatFlags & (kAudioFormatFlagIsFloat | kAudioFormatFlagIsSignedInteger) != 0,
+              !overflow, !totalOverflow, length > 0 else { throw AudioGainError.unsupportedFormat }
+        var block: CMBlockBuffer?
+        try check(CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
+            blockLength: length, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
+            offsetToData: 0, dataLength: length, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block))
+        guard let block else { throw AudioGainError.unsupportedFormat }
+        try check(CMBlockBufferFillDataBytes(with: 0, blockBuffer: block, offsetIntoDestination: 0, dataLength: length))
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: CMTimeScale(stream.mSampleRate.rounded())),
+                                       presentationTimeStamp: timestamp, decodeTimeStamp: .invalid)
+        var frameSize = Int(stream.mBytesPerFrame)
+        var output: CMSampleBuffer?
+        try withUnsafePointer(to: &frameSize) { size in
+            try check(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block,
+                formatDescription: format, sampleCount: frameCount, sampleTimingEntryCount: 1,
+                sampleTimingArray: &timing, sampleSizeEntryCount: planar ? 0 : 1,
+                sampleSizeArray: planar ? nil : size, sampleBufferOut: &output))
+        }
+        guard let output else { throw AudioGainError.unsupportedFormat }
+        return output
+    }
+
     static func applying(_ requestedGain: Double, to source: CMSampleBuffer) throws -> CMSampleBuffer {
         let gain = clamped(requestedGain)
         // Unity is lossless and needs no additional audio allocation.
@@ -141,9 +176,9 @@ private enum AudioGainError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupportedFormat:
-            return "Il formato audio non consente di regolare il volume. Prova un altro microfono o ripristina il volume al 100%."
+            return "This audio format could not be processed. Try another microphone or leave Microphone off."
         case .coreMedia(let status):
-            return "Impossibile regolare il volume dell’audio (errore \(status))."
+            return "Audio could not be processed (error \(status))."
         }
     }
 }

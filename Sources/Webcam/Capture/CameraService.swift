@@ -46,7 +46,7 @@ final class CameraService: ObservableObject {
         guard generation == request else { return }
         guard authorized else {
             isStarting = false
-            errorMessage = "Autorizza Webcam in Impostazioni di Sistema → Privacy e sicurezza → Fotocamera."
+            errorMessage = "Allow Webcam in System Settings → Privacy & Security → Camera."
             return
         }
 
@@ -104,7 +104,7 @@ private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBuffer
                      AVCaptureSession.didStopRunningNotification] {
             observers.append(center.addObserver(forName: name, object: session, queue: nil) { [weak self] notification in
                 let detail = (notification.userInfo?[AVCaptureSessionErrorKey] as? Error)?.localizedDescription
-                self?.interrupted(message: "La fotocamera si è interrotta. " + (detail ?? "Riattivala oppure scegli un’altra fotocamera."))
+                self?.interrupted(message: "The camera stopped unexpectedly. " + (detail ?? "Reconnect it and try turning Webcam on again."))
             })
         }
         observers.append(center.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: nil, queue: nil) { [weak self] notification in
@@ -112,7 +112,7 @@ private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBuffer
             self.lock.lock()
             let selected = self.selectedDeviceID == device.uniqueID
             self.lock.unlock()
-            if selected { self.interrupted(message: "La fotocamera è stata scollegata. Ricollegala oppure scegline un’altra.") }
+            if selected { self.interrupted(message: "The camera was disconnected. Reconnect it and try turning Webcam on again.") }
         })
     }
 
@@ -273,8 +273,8 @@ private enum CameraError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unavailable: return "La fotocamera selezionata non è disponibile. Collegala oppure scegline un’altra."
-        case .configuration: return "Impossibile avviare la fotocamera. Chiudi le altre app che la utilizzano e riprova."
+        case .unavailable: return "No camera is available. Connect a camera and try again."
+        case .configuration: return "The camera could not start. Close other apps using it and try again."
         }
     }
 }

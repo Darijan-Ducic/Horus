@@ -7,20 +7,21 @@
     <key>CFBundleIdentifier</key><string>app.webcam.studio</string>
     <key>CFBundleExecutable</key><string>Webcam</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.1.0</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>1.2.0</string>
+    <key>CFBundleVersion</key><string>3</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSCameraUsageDescription</key>
-    <string>Webcam usa la fotocamera per mostrare il tuo volto nell’anteprima e nei video che registri.</string>
+    <string>Webcam uses your camera to show you in the preview and in the videos you record.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Webcam usa il microfono per registrare la tua voce nei video, quando lo abiliti.</string>
+    <string>Webcam uses your microphone to record your voice when you turn Microphone on.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Webcam registra l’audio del Mac quando attivi Audio del Mac.</string>
+    <string>Webcam records sound from your Mac when you turn Mac Audio on.</string>
     <key>NSCameraUseContinuityCameraDeviceType</key><true/>
     <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
-    <key>CFBundleDevelopmentRegion</key><string>it</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>en</string></array>
 </dict>
 </plist>

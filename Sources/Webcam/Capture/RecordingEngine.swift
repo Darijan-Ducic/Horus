@@ -16,10 +16,14 @@ final class RecordingEngine: ObservableObject {
 
     @Published private(set) var state: State = .idle
     @Published private(set) var elapsed: TimeInterval = 0
+    @Published private(set) var audioUpdateInProgress = false
+    @Published private(set) var microphoneEnabled = false
+    @Published private(set) var systemAudioEnabled = false
     @Published var errorMessage: String?
     var onFinished: ((URL) -> Void)?
 
     private var stream: SCStream?
+    private var configuration: SCStreamConfiguration?
     private var recorder: MovieRecorder?
     private var clock: Timer?
     private var startedAt: Date?
@@ -27,11 +31,14 @@ final class RecordingEngine: ObservableObject {
     private var failureMessage: String?
     private var microphoneGain: Double = 1
     private var systemGain: Double = 1
+    private var latestOverlayRect: CGRect = .zero
+    private var latestOverlayShape: CameraShape = .circle
 
     func start(displayID: CGDirectDisplayID, camera: CameraService, overlayRect: CGRect,
                shape: CameraShape, microphone: Bool, systemAudio: Bool,
                microphoneGain: Double = 1, systemGain: Double = 1) async throws {
         guard state == .idle else { throw RecordingError.alreadyRecording }
+        guard !audioUpdateInProgress else { throw RecordingError.audioUpdateBusy }
         let id = UUID()
         runID = id
         state = .starting
@@ -40,6 +47,10 @@ final class RecordingEngine: ObservableObject {
         elapsed = 0
         self.microphoneGain = AudioGain.clamped(microphoneGain)
         self.systemGain = AudioGain.clamped(systemGain)
+        microphoneEnabled = microphone
+        systemAudioEnabled = systemAudio
+        latestOverlayRect = overlayRect
+        latestOverlayShape = shape
 
         do {
             try checkStart(id)
@@ -84,9 +95,10 @@ final class RecordingEngine: ObservableObject {
             config.captureMicrophone = microphone
 
             let movie = try MovieRecorder(width: config.width, height: config.height, camera: camera,
-                                          rect: overlayRect, shape: shape,
-                                          microphone: microphone, systemAudio: systemAudio,
+                                          rect: latestOverlayRect, shape: latestOverlayShape,
+                                          microphone: true, systemAudio: true,
                                           microphoneGain: self.microphoneGain, systemGain: self.systemGain)
+            movie.setAudioEnabled(microphone: microphone, systemAudio: systemAudio)
             movie.onFailure = { [weak self] error in
                 Task { @MainActor [weak self] in
                     guard let self, self.runID == id, self.state != .idle else { return }
@@ -98,10 +110,12 @@ final class RecordingEngine: ObservableObject {
             }
             let capture = SCStream(filter: filter, configuration: config, delegate: movie)
             try capture.addStreamOutput(movie, type: .screen, sampleHandlerQueue: movie.queue)
-            if systemAudio { try capture.addStreamOutput(movie, type: .audio, sampleHandlerQueue: movie.queue) }
-            if microphone { try capture.addStreamOutput(movie, type: .microphone, sampleHandlerQueue: movie.queue) }
+            // Register both routes before writing starts so either switch can be enabled later.
+            try capture.addStreamOutput(movie, type: .audio, sampleHandlerQueue: movie.queue)
+            try capture.addStreamOutput(movie, type: .microphone, sampleHandlerQueue: movie.queue)
             recorder = movie
             stream = capture
+            configuration = config
             try await capture.startCapture()
             try checkStart(id)
             movie.begin()
@@ -120,6 +134,7 @@ final class RecordingEngine: ObservableObject {
                 if let stream { try? await stream.stopCapture() }
                 await recorder?.cancel()
                 stream = nil
+                configuration = nil
                 recorder = nil
                 state = .idle
                 runID = nil
@@ -131,6 +146,8 @@ final class RecordingEngine: ObservableObject {
 
     /// Rectangle uses normalized bottom-left display coordinates.
     func updateOverlay(rect: CGRect, shape: CameraShape) {
+        latestOverlayRect = rect
+        latestOverlayShape = shape
         recorder?.updateOverlay(rect: rect, shape: shape)
     }
 
@@ -138,6 +155,53 @@ final class RecordingEngine: ObservableObject {
         microphoneGain = AudioGain.clamped(microphone)
         systemGain = AudioGain.clamped(system)
         recorder?.updateAudioGains(microphone: microphoneGain, system: systemGain)
+    }
+
+    /// Idle updates are preferences only. Live changes retain both writer inputs and output routes.
+    func setAudioEnabled(microphone: Bool, systemAudio: Bool) async throws {
+        guard !audioUpdateInProgress else { throw RecordingError.audioUpdateBusy }
+        if state == .idle {
+            microphoneEnabled = microphone
+            systemAudioEnabled = systemAudio
+            return
+        }
+        guard state == .recording, let capture = stream, let config = configuration,
+              let movie = recorder, let id = runID else { throw RecordingError.audioTransition }
+        guard microphone != microphoneEnabled || systemAudio != systemAudioEnabled else { return }
+        let previousMicrophone = microphoneEnabled
+        let previousSystemAudio = systemAudioEnabled
+        audioUpdateInProgress = true
+        defer { audioUpdateInProgress = false }
+        // Disable immediately, including callbacks already queued by ScreenCaptureKit. New sources
+        // stay gated until permission and the capture configuration update both succeed.
+        movie.setAudioEnabled(microphone: previousMicrophone && microphone,
+                              systemAudio: previousSystemAudio && systemAudio)
+        do {
+            if microphone && !previousMicrophone {
+                let authorized: Bool
+                switch AVCaptureDevice.authorizationStatus(for: .audio) {
+                case .authorized: authorized = true
+                case .notDetermined: authorized = await AVCaptureDevice.requestAccess(for: .audio)
+                default: authorized = false
+                }
+                guard authorized else { throw RecordingError.microphonePermission }
+            }
+            try checkAudioUpdate(id)
+            config.captureMicrophone = microphone
+            config.capturesAudio = systemAudio
+            try await capture.updateConfiguration(config)
+            try checkAudioUpdate(id)
+            microphoneEnabled = microphone
+            systemAudioEnabled = systemAudio
+            movie.setAudioEnabled(microphone: microphone, systemAudio: systemAudio)
+        } catch {
+            config.captureMicrophone = previousMicrophone
+            config.capturesAudio = previousSystemAudio
+            if runID == id, state == .recording {
+                movie.setAudioEnabled(microphone: previousMicrophone, systemAudio: previousSystemAudio)
+            }
+            throw error
+        }
     }
 
     func stop() async {
@@ -157,6 +221,7 @@ final class RecordingEngine: ObservableObject {
         let savingWarning = recorder?.warningMessage
         guard runID == id else { return }
         stream = nil
+        configuration = nil
         recorder = nil
         startedAt = nil
         runID = nil
@@ -166,7 +231,7 @@ final class RecordingEngine: ObservableObject {
         case .success(let url):
             errorMessage = savingWarning
             if let failureMessage {
-                errorMessage = "La registrazione si è interrotta: \(failureMessage) Il video acquisito è stato salvato."
+                errorMessage = "Recording stopped unexpectedly: \(failureMessage) The captured video was saved."
                     + (savingWarning.map { " \($0)" } ?? "")
             }
             onFinished?(url)
@@ -181,6 +246,10 @@ final class RecordingEngine: ObservableObject {
     private func checkStart(_ id: UUID) throws {
         guard !Task.isCancelled, runID == id, state == .starting else { throw CancellationError() }
         if let failureMessage { throw RecordingError.captureFailed(failureMessage) }
+    }
+
+    private func checkAudioUpdate(_ id: UUID) throws {
+        guard !Task.isCancelled, runID == id, state == .recording else { throw CancellationError() }
     }
 }
 
@@ -216,8 +285,15 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var latestVideoTime = CMTime.invalid
     private var latestSystemTime = CMTime.invalid
     private var latestMicrophoneTime = CMTime.invalid
+    private var latestSystemEnd = CMTime.invalid
+    private var latestMicrophoneEnd = CMTime.invalid
+    private var systemFormat: CMAudioFormatDescription?
+    private var microphoneFormat: CMAudioFormatDescription?
     private var microphoneGain: Double
     private var systemGain: Double
+    private let audioEnableLock = NSLock()
+    private var microphoneEnabled: Bool
+    private var systemAudioEnabled: Bool
     private var startClock: DispatchTime?
     private var firstFailure: Error?
     private var maskKey: String?
@@ -233,6 +309,8 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         self.shape = shape
         self.microphoneGain = AudioGain.clamped(microphoneGain)
         self.systemGain = AudioGain.clamped(systemGain)
+        microphoneEnabled = microphone
+        systemAudioEnabled = systemAudio
         bounds = CGRect(x: 0, y: 0, width: width, height: height)
         mixAudio = microphone && systemAudio
         let downloads = try outputDirectory ?? FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask,
@@ -300,8 +378,13 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     #if DEBUG
     func acceptAudioFrameForTesting(_ buffer: CMSampleBuffer, microphone: Bool) {
         queue.async { [self] in
-            if microphone { appendAudio(buffer, to: microphoneInput, gain: microphoneGain, lastTime: &latestMicrophoneTime) }
-            else { appendAudio(buffer, to: systemInput, gain: systemGain, lastTime: &latestSystemTime) }
+            if microphone {
+                appendAudio(buffer, to: microphoneInput, gain: microphoneGain, microphone: true,
+                            lastTime: &latestMicrophoneTime, endTime: &latestMicrophoneEnd, format: &microphoneFormat)
+            } else {
+                appendAudio(buffer, to: systemInput, gain: systemGain, microphone: false,
+                            lastTime: &latestSystemTime, endTime: &latestSystemEnd, format: &systemFormat)
+            }
         }
     }
     #endif
@@ -320,10 +403,28 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         }
     }
 
+    /// A synchronous gate keeps already-queued capture callbacks silent as soon as a switch is off.
+    func setAudioEnabled(microphone: Bool, systemAudio: Bool) {
+        audioEnableLock.lock()
+        microphoneEnabled = microphone
+        systemAudioEnabled = systemAudio
+        audioEnableLock.unlock()
+    }
+
+    private func enabledGain(_ gain: Double, microphone: Bool) -> Double {
+        audioEnableLock.lock()
+        defer { audioEnableLock.unlock() }
+        return (microphone ? microphoneEnabled : systemAudioEnabled) ? gain : 0
+    }
+
     func pause() {
         queue.async { [self] in
             // One last image extends the video to the actual stop time, including a static screen.
-            if active { render(at: CMClockGetTime(CMClockGetHostTimeClock())) }
+            if active {
+                let time = CMClockGetTime(CMClockGetHostTimeClock())
+                render(at: time)
+                appendMutedSilence(until: time)
+            }
             active = false
             timer?.cancel()
             timer = nil
@@ -388,8 +489,8 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             return .success(finalURL)
         } catch {
             warningMessage = mixAudio
-                ? "Il video è stato salvato, ma non è stato possibile unire microfono e audio di sistema. Le due tracce audio restano separate."
-                : "Il video è stato salvato con un nome temporaneo."
+                ? "The video was saved, but Microphone and Mac Audio could not be combined. The two audio tracks remain separate."
+                : "The video was saved with a temporary filename."
             do {
                 if FileManager.default.fileExists(atPath: finalURL.path) {
                     try FileManager.default.removeItem(at: finalURL)
@@ -399,7 +500,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             } catch {
                 // Keep the recoverable original even if Downloads cannot accept a rename.
                 if FileManager.default.fileExists(atPath: temporaryURL.path) {
-                    warningMessage = "Il video è stato conservato nel file \(temporaryURL.lastPathComponent). Impossibile completare il salvataggio: \(error.localizedDescription)"
+                    warningMessage = "The video was preserved in \(temporaryURL.lastPathComponent). Saving could not be completed: \(error.localizedDescription)"
                     return .success(temporaryURL)
                 }
                 return .failure(error)
@@ -417,9 +518,11 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                   let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
             screen = buffer
         case .audio:
-            appendAudio(sampleBuffer, to: systemInput, gain: systemGain, lastTime: &latestSystemTime)
+            appendAudio(sampleBuffer, to: systemInput, gain: systemGain, microphone: false,
+                        lastTime: &latestSystemTime, endTime: &latestSystemEnd, format: &systemFormat)
         case .microphone:
-            appendAudio(sampleBuffer, to: microphoneInput, gain: microphoneGain, lastTime: &latestMicrophoneTime)
+            appendAudio(sampleBuffer, to: microphoneInput, gain: microphoneGain, microphone: true,
+                        lastTime: &latestMicrophoneTime, endTime: &latestMicrophoneEnd, format: &microphoneFormat)
         @unknown default: break
         }
     }
@@ -435,7 +538,9 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             fail(RecordingError.noFrames)
             return
         }
-        render(at: CMClockGetTime(CMClockGetHostTimeClock()))
+        let time = CMClockGetTime(CMClockGetHostTimeClock())
+        render(at: time)
+        appendMutedSilence(until: time)
     }
 
     private func render(at timestamp: CMTime) {
@@ -513,19 +618,72 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         return mask
     }
 
-    private func appendAudio(_ buffer: CMSampleBuffer, to input: AVAssetWriterInput?, gain: Double, lastTime: inout CMTime) {
+    private func appendAudio(_ buffer: CMSampleBuffer, to input: AVAssetWriterInput?, gain: Double,
+                             microphone: Bool, lastTime: inout CMTime, endTime: inout CMTime,
+                             format: inout CMAudioFormatDescription?) {
         guard active, hasStarted, let input, input.isReadyForMoreMediaData, firstFailure == nil else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(buffer)
         guard time.isValid, CMTimeCompare(time, sessionStart) >= 0,
               !lastTime.isValid || CMTimeCompare(time, lastTime) > 0 else { return }
         do {
-            let adjusted = try AudioGain.applying(gain, to: buffer)
+            guard let description = CMSampleBufferGetFormatDescription(buffer),
+                  let stream = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee,
+                  stream.mSampleRate.isFinite, stream.mSampleRate >= 1,
+                  stream.mSampleRate <= Double(Int32.max) else { return }
+            if let previous = format, !CMFormatDescriptionEqual(previous, otherFormatDescription: description) {
+                throw RecordingError.audioFormatChanged
+            }
+            format = description
+            // Audio encoders may concatenate PCM packets across timestamp gaps. Fill those gaps
+            // explicitly so an off/on switch cannot move later audio earlier in the saved MP4.
+            if endTime.isValid {
+                guard CMTimeSubtract(time, endTime).seconds >= -0.5 / stream.mSampleRate else { return }
+                guard try appendSilence(until: time, to: input, format: description, endTime: &endTime) else { return }
+            }
+            let adjusted = try AudioGain.applying(enabledGain(gain, microphone: microphone), to: buffer)
             guard input.append(adjusted) else { fail(writer.error ?? RecordingError.writerFailed); return }
+            endTime = CMTimeAdd(time, CMTime(value: Int64(CMSampleBufferGetNumSamples(buffer)),
+                                            timescale: CMTimeScale(stream.mSampleRate.rounded())))
         } catch {
             fail(error)
             return
         }
         lastTime = time
+    }
+
+    private func appendMutedSilence(until time: CMTime) {
+        guard hasStarted, writer.status == .writing, firstFailure == nil else { return }
+        do {
+            if enabledGain(1, microphone: true) == 0, let input = microphoneInput, let format = microphoneFormat {
+                _ = try appendSilence(until: time, to: input, format: format, endTime: &latestMicrophoneEnd)
+            }
+            if enabledGain(1, microphone: false) == 0, let input = systemInput, let format = systemFormat {
+                _ = try appendSilence(until: time, to: input, format: format, endTime: &latestSystemEnd)
+            }
+        } catch { fail(error) }
+    }
+
+    private func appendSilence(until target: CMTime, to input: AVAssetWriterInput,
+                               format: CMAudioFormatDescription, endTime: inout CMTime) throws -> Bool {
+        guard endTime.isValid,
+              let rate = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee.mSampleRate,
+              rate.isFinite, rate >= 1, rate <= Double(Int32.max) else { return true }
+        let gap = CMTimeSubtract(target, endTime).seconds
+        guard gap.isFinite, gap > 0 else { return true }
+        let requestedFrames = (gap * rate).rounded(.down)
+        guard requestedFrames.isFinite, requestedFrames >= 0,
+              requestedFrames < Double(Int.max) else { throw RecordingError.audioFormatChanged }
+        var remaining = Int(requestedFrames)
+        let maximum = Int(rate) // Bound allocations when recovering from a long interruption.
+        while remaining > 0 {
+            guard input.isReadyForMoreMediaData else { return false }
+            let frames = min(remaining, maximum)
+            let silence = try AudioGain.silence(format: format, frameCount: frames, at: endTime)
+            guard input.append(silence) else { throw writer.error ?? RecordingError.writerFailed }
+            endTime = CMTimeAdd(endTime, CMTime(value: Int64(frames), timescale: CMTimeScale(rate.rounded())))
+            remaining -= frames
+        }
+        return input.isReadyForMoreMediaData
     }
 
     private func fail(_ error: Error) {
@@ -596,18 +754,23 @@ private enum RecordingError: LocalizedError {
     case alreadyRecording, screenPermission, microphonePermission, displayUnavailable
     case writerSetup, writerFailed, noFrames, frameAllocation
     case captureFailed(String)
+    case audioUpdateBusy, audioTransition
+    case audioFormatChanged
 
     var errorDescription: String? {
         switch self {
-        case .alreadyRecording: return "Una registrazione è già in corso."
-        case .screenPermission: return "Autorizza Webcam in Impostazioni di Sistema → Privacy e sicurezza → Registrazione schermo e audio di sistema, poi riapri l’app."
-        case .microphonePermission: return "Autorizza Webcam in Impostazioni di Sistema → Privacy e sicurezza → Microfono, oppure disattiva la registrazione del microfono."
-        case .displayUnavailable: return "Lo schermo selezionato non è più collegato. Scegli un altro schermo."
-        case .writerSetup: return "Impossibile configurare la codifica MP4. Prova con un altro schermo."
-        case .writerFailed: return "Impossibile salvare il video. Controlla lo spazio disponibile e l’accesso alla cartella Download."
-        case .noFrames: return "Nessuna immagine ricevuta dallo schermo. Controlla il permesso di registrazione dello schermo e riprova."
-        case .frameAllocation: return "Memoria insufficiente per registrare il video. Chiudi altre app e riprova."
-        case .captureFailed(let message): return "Impossibile avviare la registrazione: \(message)"
+        case .alreadyRecording: return "A recording is already in progress."
+        case .screenPermission: return "Allow Webcam in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app."
+        case .microphonePermission: return "Allow Webcam in System Settings → Privacy & Security → Microphone, or leave Microphone off."
+        case .displayUnavailable: return "The selected display is no longer connected. Reconnect it and try again."
+        case .writerSetup: return "The MP4 encoder could not be configured. Try recording again."
+        case .writerFailed: return "The video could not be saved. Check available disk space and access to Downloads."
+        case .noFrames: return "No screen frames were received. Check screen recording permission and try again."
+        case .frameAllocation: return "There is not enough memory to record the video. Close other apps and try again."
+        case .captureFailed(let message): return "Recording could not start: \(message)"
+        case .audioUpdateBusy: return "An audio change is already in progress. Try again in a moment."
+        case .audioTransition: return "Wait for the recording to start or finish before changing audio."
+        case .audioFormatChanged: return "An audio device changed format during recording. The captured video was preserved. Start a new recording to use the new device."
         }
     }
 }

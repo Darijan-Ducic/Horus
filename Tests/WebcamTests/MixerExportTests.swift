@@ -5,6 +5,106 @@ import XCTest
 
 @MainActor
 final class MixerExportTests: XCTestCase {
+    func testFirstAudioEnabledLaterRetainsLeadingSilentInterval() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WebcamLateAudioTests-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = try MovieRecorder(width: 320, height: 180, camera: CameraService(), rect: .zero,
+            shape: .circle, microphone: true, systemAudio: true, outputDirectory: directory)
+        recorder.setAudioEnabled(microphone: false, systemAudio: false)
+        recorder.acceptScreenFrame(try screenFrame())
+        recorder.begin()
+        let url: URL
+        do {
+            try await Task.sleep(for: .milliseconds(600))
+            recorder.setAudioEnabled(microphone: true, systemAudio: false)
+            let start = CMClockGetTime(CMClockGetHostTimeClock())
+            for chunk in 0..<16 {
+                let time = CMTimeAdd(start, CMTime(value: Int64(chunk * 960), timescale: 48_000))
+                recorder.acceptAudioFrameForTesting(try tone(frequency: 500, chunk: chunk, at: time), microphone: true)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            recorder.pause()
+            url = try await recorder.finish().get()
+        } catch {
+            await recorder.cancel()
+            throw error
+        }
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        XCTAssertEqual(tracks.count, 1)
+        let (samples, rate) = try decode(track: XCTUnwrap(tracks.first), asset: asset)
+        let onset = try XCTUnwrap(samples.firstIndex { abs($0) > 0.01 })
+        XCTAssertGreaterThan(Double(onset) / rate, 0.5, "Enabling later must preserve the leading silent video interval")
+        XCTAssertLessThan(Double(onset) / rate, 0.75)
+        XCTAssertGreaterThan(amplitude(samples[onset...], frequency: 500, rate: rate), 0.03)
+        XCTAssertNil(recorder.warningMessage)
+    }
+
+    func testLiveAudioSwitchesMuteAndReenableEachSourceInSavedMP4() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WebcamAudioSwitchTests-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let camera = CameraService()
+        let recorder = try MovieRecorder(width: 320, height: 180, camera: camera, rect: .zero,
+            shape: .circle, microphone: true, systemAudio: true, outputDirectory: directory)
+        recorder.acceptScreenFrame(try screenFrame())
+        recorder.begin()
+        let url: URL
+        do {
+            try await Task.sleep(for: .milliseconds(80))
+            let start = CMClockGetTime(CMClockGetHostTimeClock())
+            for chunk in 0..<64 {
+                if chunk == 16 { recorder.setAudioEnabled(microphone: false, systemAudio: true) }
+                if chunk == 32 { recorder.setAudioEnabled(microphone: true, systemAudio: false) }
+                if chunk == 48 { recorder.setAudioEnabled(microphone: true, systemAudio: true) }
+                let time = CMTimeAdd(start, CMTime(value: Int64(chunk * 960), timescale: 48_000))
+                // Disabled ScreenCaptureKit sources stop delivering buffers; resumed timestamps
+                // must preserve the silent interval rather than collapsing the source timeline.
+                if !(16..<32).contains(chunk) {
+                    recorder.acceptAudioFrameForTesting(try tone(frequency: 500, chunk: chunk, at: time), microphone: true)
+                }
+                if !(32..<48).contains(chunk) {
+                    recorder.acceptAudioFrameForTesting(try tone(frequency: 1_000, chunk: chunk, at: time), microphone: false)
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            recorder.pause()
+            url = try await recorder.finish().get()
+        } catch {
+            await recorder.cancel()
+            throw error
+        }
+        XCTAssertNil(recorder.warningMessage)
+        XCTAssertFalse(camera.isRunning)
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        XCTAssertEqual(tracks.count, 1)
+        let (samples, rate) = try decode(track: XCTUnwrap(tracks.first), asset: asset)
+        let onset = try XCTUnwrap(samples.firstIndex { abs($0) > 0.01 })
+        var microphone: [Double] = [], system: [Double] = []
+        for segment in 0..<4 {
+            let lower = onset + Int((Double(segment) * 0.32 + 0.06) * rate)
+            let upper = onset + Int((Double(segment) * 0.32 + 0.24) * rate)
+            XCTAssertLessThanOrEqual(upper, samples.count)
+            guard lower < samples.count, upper <= samples.count else {
+                throw NSError(domain: "MixerExportTests.shortAudio", code: 1)
+            }
+            let window = samples[lower..<min(upper, samples.count)]
+            microphone.append(amplitude(window, frequency: 500, rate: rate))
+            system.append(amplitude(window, frequency: 1_000, rate: rate))
+        }
+        XCTAssertGreaterThan(microphone[0], 0.03)
+        XCTAssertGreaterThan(system[0], 0.03)
+        XCTAssertLessThan(microphone[1], max(0.004, microphone[0] * 0.12))
+        XCTAssertGreaterThan(system[1], system[0] * 0.8, "Turning Microphone off must leave Mac Audio on")
+        XCTAssertGreaterThan(microphone[2], microphone[0] * 0.8, "Microphone must be audible again after enabling")
+        XCTAssertLessThan(system[2], max(0.004, system[0] * 0.12))
+        XCTAssertGreaterThan(microphone[3], microphone[0] * 0.8)
+        XCTAssertGreaterThan(system[3], system[0] * 0.8, "Mac Audio must be audible again after enabling")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [url.lastPathComponent])
+    }
+
     func testLiveMicrophoneAndSystemGainsSurviveMixedAACExport() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WebcamMixerTests-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -86,6 +186,11 @@ final class MixerExportTests: XCTestCase {
             let format = try XCTUnwrap(CMSampleBufferGetFormatDescription(sample))
             let stream = try XCTUnwrap(CMAudioFormatDescriptionGetStreamBasicDescription(format)).pointee
             rate = stream.mSampleRate
+            let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            let timelineStart = max(0, Int((time * rate).rounded()))
+            if timelineStart > decoded.count {
+                decoded.append(contentsOf: repeatElement(0, count: timelineStart - decoded.count))
+            }
             let channels = Int(stream.mChannelsPerFrame)
             XCTAssertEqual(channels, 2)
             let block = try XCTUnwrap(CMSampleBufferGetDataBuffer(sample))
