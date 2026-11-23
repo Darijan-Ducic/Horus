@@ -25,9 +25,12 @@ final class RecordingEngine: ObservableObject {
     private var startedAt: Date?
     private var runID: UUID?
     private var failureMessage: String?
+    private var microphoneGain: Double = 1
+    private var systemGain: Double = 1
 
     func start(displayID: CGDirectDisplayID, camera: CameraService, overlayRect: CGRect,
-               shape: CameraShape, microphone: Bool, systemAudio: Bool) async throws {
+               shape: CameraShape, microphone: Bool, systemAudio: Bool,
+               microphoneGain: Double = 1, systemGain: Double = 1) async throws {
         guard state == .idle else { throw RecordingError.alreadyRecording }
         let id = UUID()
         runID = id
@@ -35,6 +38,8 @@ final class RecordingEngine: ObservableObject {
         errorMessage = nil
         failureMessage = nil
         elapsed = 0
+        self.microphoneGain = AudioGain.clamped(microphoneGain)
+        self.systemGain = AudioGain.clamped(systemGain)
 
         do {
             try checkStart(id)
@@ -80,7 +85,8 @@ final class RecordingEngine: ObservableObject {
 
             let movie = try MovieRecorder(width: config.width, height: config.height, camera: camera,
                                           rect: overlayRect, shape: shape,
-                                          microphone: microphone, systemAudio: systemAudio)
+                                          microphone: microphone, systemAudio: systemAudio,
+                                          microphoneGain: self.microphoneGain, systemGain: self.systemGain)
             movie.onFailure = { [weak self] error in
                 Task { @MainActor [weak self] in
                     guard let self, self.runID == id, self.state != .idle else { return }
@@ -126,6 +132,12 @@ final class RecordingEngine: ObservableObject {
     /// Rectangle uses normalized bottom-left display coordinates.
     func updateOverlay(rect: CGRect, shape: CameraShape) {
         recorder?.updateOverlay(rect: rect, shape: shape)
+    }
+
+    func updateAudioGains(microphone: Double, system: Double) {
+        microphoneGain = AudioGain.clamped(microphone)
+        systemGain = AudioGain.clamped(system)
+        recorder?.updateAudioGains(microphone: microphoneGain, system: systemGain)
     }
 
     func stop() async {
@@ -204,6 +216,8 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var latestVideoTime = CMTime.invalid
     private var latestSystemTime = CMTime.invalid
     private var latestMicrophoneTime = CMTime.invalid
+    private var microphoneGain: Double
+    private var systemGain: Double
     private var startClock: DispatchTime?
     private var firstFailure: Error?
     private var maskKey: String?
@@ -211,11 +225,14 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private static let frameDuration = CMTime(value: 1, timescale: 30)
 
     init(width: Int, height: Int, camera: CameraService, rect: CGRect, shape: CameraShape,
-         microphone: Bool, systemAudio: Bool, outputDirectory: URL? = nil,
+         microphone: Bool, systemAudio: Bool, microphoneGain: Double = 1, systemGain: Double = 1,
+         outputDirectory: URL? = nil,
          cameraFrameProvider: (() -> CVPixelBuffer?)? = nil) throws {
         self.cameraFrameProvider = cameraFrameProvider ?? { camera.latestPixelBuffer() }
         self.rect = Self.clamped(rect)
         self.shape = shape
+        self.microphoneGain = AudioGain.clamped(microphoneGain)
+        self.systemGain = AudioGain.clamped(systemGain)
         bounds = CGRect(x: 0, y: 0, width: width, height: height)
         mixAudio = microphone && systemAudio
         let downloads = try outputDirectory ?? FileManager.default.url(for: .downloadsDirectory, in: .userDomainMask,
@@ -283,8 +300,8 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     #if DEBUG
     func acceptAudioFrameForTesting(_ buffer: CMSampleBuffer, microphone: Bool) {
         queue.async { [self] in
-            if microphone { appendAudio(buffer, to: microphoneInput, lastTime: &latestMicrophoneTime) }
-            else { appendAudio(buffer, to: systemInput, lastTime: &latestSystemTime) }
+            if microphone { appendAudio(buffer, to: microphoneInput, gain: microphoneGain, lastTime: &latestMicrophoneTime) }
+            else { appendAudio(buffer, to: systemInput, gain: systemGain, lastTime: &latestSystemTime) }
         }
     }
     #endif
@@ -293,6 +310,13 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         queue.async { [self] in
             self.rect = Self.clamped(rect)
             self.shape = shape
+        }
+    }
+
+    func updateAudioGains(microphone: Double, system: Double) {
+        queue.async { [self] in
+            microphoneGain = AudioGain.clamped(microphone)
+            systemGain = AudioGain.clamped(system)
         }
     }
 
@@ -393,9 +417,9 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                   let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
             screen = buffer
         case .audio:
-            appendAudio(sampleBuffer, to: systemInput, lastTime: &latestSystemTime)
+            appendAudio(sampleBuffer, to: systemInput, gain: systemGain, lastTime: &latestSystemTime)
         case .microphone:
-            appendAudio(sampleBuffer, to: microphoneInput, lastTime: &latestMicrophoneTime)
+            appendAudio(sampleBuffer, to: microphoneInput, gain: microphoneGain, lastTime: &latestMicrophoneTime)
         @unknown default: break
         }
     }
@@ -489,12 +513,18 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         return mask
     }
 
-    private func appendAudio(_ buffer: CMSampleBuffer, to input: AVAssetWriterInput?, lastTime: inout CMTime) {
+    private func appendAudio(_ buffer: CMSampleBuffer, to input: AVAssetWriterInput?, gain: Double, lastTime: inout CMTime) {
         guard active, hasStarted, let input, input.isReadyForMoreMediaData, firstFailure == nil else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(buffer)
         guard time.isValid, CMTimeCompare(time, sessionStart) >= 0,
               !lastTime.isValid || CMTimeCompare(time, lastTime) > 0 else { return }
-        guard input.append(buffer) else { fail(writer.error ?? RecordingError.writerFailed); return }
+        do {
+            let adjusted = try AudioGain.applying(gain, to: buffer)
+            guard input.append(adjusted) else { fail(writer.error ?? RecordingError.writerFailed); return }
+        } catch {
+            fail(error)
+            return
+        }
         lastTime = time
     }
 
