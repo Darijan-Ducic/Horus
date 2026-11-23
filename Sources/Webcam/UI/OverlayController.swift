@@ -64,7 +64,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
             let panel = makePanel()
             panel.title = "Controlli registrazione Webcam"
             panel.contentView = NSHostingView(rootView: RecordingControlsView(model: model, engine: model.engine))
-            panel.setContentSize(CGSize(width: 262, height: 64))
+            panel.setContentSize(CGSize(width: 334, height: 64))
             controlsPanel = panel
         }
         if let display = model.selectedDisplay { positionControls(in: display.frame) }
@@ -72,7 +72,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
     }
 
     private func positionControls(in frame: CGRect) {
-        controlsPanel?.setFrameOrigin(CGPoint(x: frame.midX - 131, y: frame.minY + 28))
+        controlsPanel?.setFrameOrigin(CGPoint(x: frame.midX - 167, y: frame.minY + 28))
     }
     func hideCamera() { cameraPanel?.orderOut(nil) }
     func hideRecordingControls() { controlsPanel?.orderOut(nil) }
@@ -103,7 +103,7 @@ private struct FloatingCameraView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            CameraPreview(session: camera.session)
+            CameraFeedView(session: camera.session, isDemo: model.isDemo)
             Text("Trascina per spostare")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.white)
@@ -136,6 +136,16 @@ private struct RecordingControlsView: View {
                     .font(.system(size: 13, weight: .medium, design: .monospaced))
             }
             Spacer(minLength: 0)
+            Button { model.showStudio() } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 31, height: 34)
+                    .background(.white.opacity(0.08), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Apri il mixer audio")
+            .accessibilityLabel("Apri il mixer audio")
+            .disabled(engine.state == .stopping)
             Button { model.toggleRecording() } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold))
@@ -150,7 +160,7 @@ private struct RecordingControlsView: View {
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 18)
-        .frame(width: 262, height: 64)
+        .frame(width: 334, height: 64)
         .background(StudioTheme.ink, in: Capsule())
     }
 }

@@ -166,8 +166,8 @@ struct StudioView: View {
 
     private var cameraTile: some View {
         ZStack {
-            if camera.isRunning {
-                CameraPreview(session: camera.session)
+            if camera.isRunning || (model.isDemo && model.cameraEnabled) {
+                CameraFeedView(session: camera.session, isDemo: model.isDemo)
             } else {
                 Color(red: 0.25, green: 0.30, blue: 0.25)
                 VStack(spacing: 7) {
@@ -178,10 +178,14 @@ struct StudioView: View {
                 }.foregroundStyle(Color.white.opacity(0.85))
             }
         }
-        .frame(width: 122, height: model.cameraShape == .circle ? 122 : 100)
+        .frame(width: cameraTileWidth, height: model.cameraShape == .circle ? cameraTileWidth : cameraTileWidth * 0.8)
         .clipShape(RoundedRectangle(cornerRadius: model.cameraShape == .circle ? 1000 : 15))
         .overlay { RoundedRectangle(cornerRadius: model.cameraShape == .circle ? 1000 : 15).strokeBorder(.white.opacity(0.8), lineWidth: 2) }
         .shadow(color: .black.opacity(0.18), radius: 9, y: 4)
+    }
+
+    private var cameraTileWidth: CGFloat {
+        switch model.cameraSize { case .small: return 96; case .medium: return 122; case .large: return 152 }
     }
 
     private var settings: some View {
@@ -196,19 +200,19 @@ struct StudioView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Text("Intero schermo · max 2560 px · 30 fps")
                     .font(.system(size: 9)).foregroundStyle(StudioTheme.muted)
-            }.padding(.top, 15)
+            }.padding(.top, 15).disabled(model.isBusy)
             separator
             sectionLabel("02", "LA TUA WEBCAM")
             Toggle(isOn: Binding(get: { model.cameraEnabled }, set: { model.setCameraEnabled($0) })) {
                 Label("Mostra la tua faccia", systemImage: "video").font(.system(size: 12, weight: .medium))
-            }.toggleStyle(.switch).controlSize(.small).padding(.top, 15)
+            }.toggleStyle(.switch).controlSize(.small).padding(.top, 15).disabled(model.isBusy)
             if model.cameraEnabled {
                 Picker("Fotocamera", selection: $model.selectedCameraID) {
                     if model.cameras.isEmpty { Text("Nessuna fotocamera").tag("") }
                     ForEach(model.cameras) { Text($0.name).tag($0.id) }
                 }
                 .labelsHidden().pickerStyle(.menu).controlSize(.small).padding(.top, 9)
-                .disabled(camera.isStarting)
+                .disabled(camera.isStarting || model.isBusy)
                 .onChange(of: model.selectedCameraID) { _, _ in model.changeCamera() }
                 HStack(spacing: 9) {
                     Picker("Forma webcam", selection: $model.cameraShape) {
@@ -218,30 +222,21 @@ struct StudioView: View {
                     Picker("Dimensione webcam", selection: $model.cameraSize) {
                         ForEach(CameraSize.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }.pickerStyle(.segmented).labelsHidden()
-                }.padding(.top, 9)
-                Button { camera.isRunning ? model.showCameraOverlay() : model.activateCamera() } label: {
-                    Label(camera.isStarting ? "Attivazione…" : camera.isRunning ? "Mostra webcam sul desktop" : "Attiva anteprima", systemImage: "arrow.up.right.square")
+                }.padding(.top, 9).disabled(!model.canAdjustMix)
+                Button { camera.isRunning || model.isDemo ? model.showCameraOverlay() : model.activateCamera() } label: {
+                    Label(camera.isStarting ? "Attivazione…" : camera.isRunning || model.isDemo ? "Mostra webcam sul desktop" : "Attiva anteprima", systemImage: "arrow.up.right.square")
                         .font(.system(size: 10, weight: .medium))
                 }
                 .buttonStyle(.plain).foregroundStyle(StudioTheme.orange)
-                .padding(.top, 12).disabled(camera.isStarting)
+                .padding(.top, 12).disabled(camera.isStarting || (model.isBusy && !camera.isRunning))
             }
             separator
-            sectionLabel("03", "AUDIO")
-            Toggle(isOn: $model.microphoneEnabled) {
-                Label("Microfono", systemImage: model.microphoneEnabled ? "mic" : "mic.slash")
-                    .font(.system(size: 12, weight: .medium))
-            }.toggleStyle(.switch).controlSize(.small).padding(.top, 15)
-            Toggle(isOn: $model.systemAudioEnabled) {
-                Label("Audio del Mac", systemImage: "speaker.wave.2").font(.system(size: 12, weight: .medium))
-            }.toggleStyle(.switch).controlSize(.small).padding(.top, 10)
-            Text("Usa le cuffie per evitare l’eco.")
-                .font(.system(size: 9)).foregroundStyle(StudioTheme.muted).padding(.top, 9)
+            sectionLabel("03", "MIXER AUDIO")
+            AudioMixerView(model: model).padding(.top, 14)
         }
         .padding(20)
         .background(.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(StudioTheme.line.opacity(0.7), lineWidth: 1) }
-        .disabled(model.isBusy)
     }
 
     private var workflow: some View {

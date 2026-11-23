@@ -26,6 +26,7 @@ enum CameraSize: String, CaseIterable {
 final class AppModel: ObservableObject {
     let camera = CameraService()
     let engine = RecordingEngine()
+    let isDemo: Bool
     @Published private(set) var displays: [DisplayOption] = []
     @Published private(set) var cameras: [CameraOption] = []
     @Published var selectedDisplayID: CGDirectDisplayID = 0 {
@@ -34,8 +35,14 @@ final class AppModel: ObservableObject {
     @Published var selectedCameraID = ""
     @Published var cameraEnabled = true
     @Published var microphoneEnabled = true
-    @Published var systemAudioEnabled = false
-    @Published var cameraShape: CameraShape = .rounded {
+    @Published var systemAudioEnabled = true
+    @Published var microphoneGain: Double = 1 {
+        didSet { updateAudioGains() }
+    }
+    @Published var systemGain: Double = 1 {
+        didSet { updateAudioGains() }
+    }
+    @Published var cameraShape: CameraShape = .circle {
         didSet { updateOverlayStyle() }
     }
     @Published var cameraSize: CameraSize = .medium {
@@ -52,11 +59,13 @@ final class AppModel: ObservableObject {
     private lazy var overlay = OverlayController(model: self)
 
     var isBusy: Bool { preparing || countdown != nil || engine.state != .idle }
+    var canAdjustMix: Bool { !preparing && engine.state != .starting && engine.state != .stopping }
     var selectedDisplay: DisplayOption? { displays.first { $0.id == selectedDisplayID } }
     var cameraPanelSize: CGSize {
         CGSize(width: cameraSize.width, height: cameraShape == .circle ? cameraSize.width : cameraSize.width * 0.75)
     }
     var statusText: String {
+        if isDemo { return "Anteprima dimostrativa" }
         if let countdown { return "Si parte tra \(countdown)…" }
         if preparing || engine.state == .starting { return "Preparazione…" }
         switch engine.state {
@@ -66,7 +75,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    init() {
+    init(isDemo: Bool = CommandLine.arguments.contains("--demo")) {
+        self.isDemo = isDemo
+        if isDemo {
+            cameraShape = .circle
+            microphoneGain = 0.85
+            systemGain = 0.55
+            systemAudioEnabled = true
+        }
         refreshDevices()
         engine.onFinished = { [weak self] url in
             self?.savedURL = url
@@ -126,6 +142,7 @@ final class AppModel: ObservableObject {
     func activateCamera() {
         guard !isBusy, !camera.isStarting else { return }
         cameraEnabled = true
+        if isDemo { overlay.showCamera(); return }
         Task {
             await camera.start(deviceID: selectedCameraID.isEmpty ? nil : selectedCameraID)
             if camera.isRunning { overlay.showCamera() }
@@ -151,6 +168,10 @@ final class AppModel: ObservableObject {
     }
 
     func startRecording() {
+        guard !isDemo else {
+            errorMessage = "Questa è un’anteprima dimostrativa senza acquisizione. Riapri Webcam normalmente per registrare."
+            return
+        }
         guard !isBusy, !camera.isStarting, selectedDisplay != nil else { return }
         errorMessage = nil
         engine.errorMessage = nil
@@ -190,7 +211,8 @@ final class AppModel: ObservableObject {
             do {
                 try await self.engine.start(displayID: self.selectedDisplayID, camera: self.camera,
                     overlayRect: self.overlay.normalizedCameraRect, shape: self.cameraShape,
-                    microphone: self.microphoneEnabled, systemAudio: self.systemAudioEnabled)
+                    microphone: self.microphoneEnabled, systemAudio: self.systemAudioEnabled,
+                    microphoneGain: self.microphoneGain, systemGain: self.systemGain)
                 if Task.isCancelled {
                     await self.engine.stop()
                     return
@@ -226,9 +248,13 @@ final class AppModel: ObservableObject {
         engine.updateOverlay(rect: overlay.normalizedCameraRect, shape: cameraShape)
     }
 
+    private func updateAudioGains() {
+        engine.updateAudioGains(microphone: microphoneGain, system: systemGain)
+    }
+
     func repositionOverlay() { overlay.moveToSelectedDisplay() }
     func updateOverlayStyle() { overlay.updateStyle(); overlayDidMove() }
-    func showCameraOverlay() { if camera.isRunning { overlay.showCamera() } }
+    func showCameraOverlay() { if camera.isRunning || isDemo { overlay.showCamera() } }
     func openDownloads() {
         if let url = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
             NSWorkspace.shared.open(url)
