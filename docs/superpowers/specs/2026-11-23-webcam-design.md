@@ -27,7 +27,7 @@ Un breve countdown precede l’avvio; la finestra principale si minimizza e rima
 
 ## Privacy e distribuzione locale
 
-L’app non invia dati in rete. Permessi fotocamera e microfono solo quando necessari; il sistema gestisce l’autorizzazione allo schermo. Il bundle include usage descriptions e firma ad hoc stabile per sviluppo. Non è notarizzato. Un comando crea `build/Webcam.app`, apribile con Finder.
+L’app non invia dati in rete. Permessi fotocamera e microfono solo quando necessari; il sistema gestisce l’autorizzazione allo schermo. Il bundle include usage descriptions, identificatore stabile e firma ad hoc per sviluppo. Non è notarizzato. Un comando crea `build/Webcam.app`, apribile con Finder.
 
 ## Verifica
 
