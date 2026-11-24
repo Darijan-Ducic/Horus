@@ -121,6 +121,79 @@ final class OverlayGeometryTests: XCTestCase {
                    equals: OverlayGeometry.clampedFrame(dragged, within: display, inset: 24))
     }
 
+    func testCameraDraggedOntoAnotherPhysicalMonitorStaysOnEachSelectedDisplay() {
+        let displays = [
+            CGRect(x: -1920, y: -200, width: 1920, height: 1080),
+            CGRect(x: 0, y: 0, width: 1440, height: 900),
+            CGRect(x: 0, y: 900, width: 1920, height: 1080),
+        ]
+        let cameraSize = CGSize(width: 320, height: 240)
+
+        for (selectedIndex, selectedDisplay) in displays.enumerated() {
+            var camera = OverlayGeometry.defaultFrame(in: selectedDisplay, size: cameraSize)
+            for (otherIndex, otherDisplay) in displays.enumerated() where otherIndex != selectedIndex {
+                // Model a real drag whose proposed panel lies wholly on a different physical screen.
+                let proposed = CGRect(x: otherDisplay.midX - camera.width / 2,
+                                      y: otherDisplay.midY - camera.height / 2,
+                                      width: camera.width, height: camera.height)
+                XCTAssertTrue(otherDisplay.contains(proposed))
+                XCTAssertFalse(selectedDisplay.intersects(proposed))
+
+                camera = OverlayGeometry.clampedFrame(proposed, within: selectedDisplay, inset: 24)
+                XCTAssertTrue(selectedDisplay.insetBy(dx: 24, dy: 24).contains(camera))
+                XCTAssertFalse(otherDisplay.intersects(camera))
+                XCTAssertEqual(camera.size, cameraSize)
+
+                let anchor = OverlayGeometry.anchor(for: camera, within: selectedDisplay)
+                assertRect(OverlayGeometry.frame(size: cameraSize, anchor: anchor, within: selectedDisplay),
+                           equals: camera)
+                assertNormalizedCamera(camera, within: selectedDisplay)
+            }
+        }
+    }
+
+    func testCameraDraggedFromNegativeOriginScreenToScreenAboveStopsAtSelectedTopEdge() {
+        let selectedDisplay = CGRect(x: -1920, y: -200, width: 1920, height: 1080)
+        let screenAbove = CGRect(x: -1920, y: 880, width: 1920, height: 1080)
+        let cameraSize = CGSize(width: 320, height: 240)
+        let startingFrame = OverlayGeometry.frame(size: cameraSize, anchor: CGPoint(x: 0.5, y: 0.5),
+                                                  within: selectedDisplay)
+        var camera = startingFrame
+
+        for distance in stride(from: CGFloat(180), through: 1440, by: 180) {
+            let proposed = startingFrame.offsetBy(dx: 0, dy: distance)
+            camera = OverlayGeometry.clampedFrame(proposed, within: selectedDisplay, inset: 24)
+            XCTAssertTrue(selectedDisplay.insetBy(dx: 24, dy: 24).contains(camera))
+            XCTAssertFalse(screenAbove.intersects(camera))
+            assertNormalizedCamera(camera, within: selectedDisplay)
+        }
+
+        XCTAssertTrue(screenAbove.contains(startingFrame.offsetBy(dx: 0, dy: 1440)))
+        XCTAssertEqual(camera.maxY, selectedDisplay.maxY - 24, accuracy: 0.000_001)
+        XCTAssertEqual(camera.midX, startingFrame.midX, accuracy: 0.000_001)
+        assertPoint(OverlayGeometry.anchor(for: camera, within: selectedDisplay), equals: CGPoint(x: 0.5, y: 1))
+    }
+
+    func testCameraCanReturnFromBoundaryAfterDragOntoAdjacentNegativeOriginMonitor() {
+        let selectedDisplay = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let screenToLeft = CGRect(x: -1920, y: -200, width: 1920, height: 1080)
+        let startingFrame = CGRect(x: 560, y: 330, width: 320, height: 240)
+        let dragDistances: [CGFloat] = [-400, -800, -1600, -800, -400, 0]
+        var camera = startingFrame
+
+        for distance in dragDistances {
+            let proposed = startingFrame.offsetBy(dx: distance, dy: 0)
+            camera = OverlayGeometry.clampedFrame(proposed, within: selectedDisplay, inset: 24)
+            XCTAssertTrue(selectedDisplay.insetBy(dx: 24, dy: 24).contains(camera))
+            XCTAssertFalse(screenToLeft.intersects(camera))
+            XCTAssertEqual(camera.minX, max(24, proposed.minX), accuracy: 0.000_001)
+            assertNormalizedCamera(camera, within: selectedDisplay)
+        }
+
+        XCTAssertTrue(screenToLeft.contains(startingFrame.offsetBy(dx: -1600, dy: 0)))
+        assertRect(camera, equals: startingFrame)
+    }
+
     func testOversizedPlacementPreservesAspectAndCentersAnchorOnFixedAxis() {
         let display = CGRect(x: -200, y: 50, width: 200, height: 100)
         let frame = OverlayGeometry.frame(size: CGSize(width: 400, height: 200),
@@ -222,6 +295,24 @@ final class OverlayGeometryTests: XCTestCase {
                              file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(actual.x, expected.x, accuracy: 0.000_001, file: file, line: line)
         XCTAssertEqual(actual.y, expected.y, accuracy: 0.000_001, file: file, line: line)
+    }
+
+    private func assertNormalizedCamera(_ camera: CGRect, within display: CGRect,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+        let normalized = OverlayGeometry.normalizedRect(panelFrame: camera, displayFrame: display)
+        XCTAssertGreaterThan(normalized.width, 0, file: file, line: line)
+        XCTAssertGreaterThan(normalized.height, 0, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(normalized.minX, 0, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(normalized.minY, 0, file: file, line: line)
+        XCTAssertLessThanOrEqual(normalized.maxX, 1, file: file, line: line)
+        XCTAssertLessThanOrEqual(normalized.maxY, 1, file: file, line: line)
+        XCTAssertEqual(normalized.width, camera.width / display.width, accuracy: 0.000_001, file: file, line: line)
+        XCTAssertEqual(normalized.height, camera.height / display.height, accuracy: 0.000_001, file: file, line: line)
+        assertRect(CGRect(x: display.minX + normalized.minX * display.width,
+                          y: display.minY + normalized.minY * display.height,
+                          width: normalized.width * display.width,
+                          height: normalized.height * display.height),
+                   equals: camera, file: file, line: line)
     }
 
     private func assertRect(_ actual: CGRect, equals expected: CGRect,

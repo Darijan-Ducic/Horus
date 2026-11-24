@@ -43,8 +43,11 @@ struct StudioView: View {
             Button { model.toggleRecording() } label: {
                 HStack(spacing: 8) {
                     if engine.state == .stopping { ProgressView().controlSize(.small).colorScheme(.dark) }
-                    else { Image(systemName: model.isBusy ? "stop.fill" : "record.circle").font(.system(size: 16)) }
-                    Text(engine.state == .stopping ? "Saving…" : model.countdown != nil ? "Cancel" : model.isBusy ? "Stop" : "Record")
+                    else {
+                        Image(systemName: model.preparing || model.isChoosingDisplay ? "xmark" : model.isBusy ? "stop.fill" : "record.circle")
+                            .font(.system(size: 16))
+                    }
+                    Text(engine.state == .stopping ? "Saving…" : model.preparing || model.isChoosingDisplay ? "Cancel" : model.isBusy ? "Stop" : "Record")
                         .font(.system(size: 14, weight: .semibold))
                 }
                 .frame(maxWidth: .infinity).frame(height: 44)
@@ -53,7 +56,7 @@ struct StudioView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 2))
             }
             .buttonStyle(.plain)
-            .disabled(engine.state == .stopping || model.selectedDisplay == nil || (camera.isStarting && !model.isBusy) || (model.updatingAudio && !model.isBusy))
+            .disabled(engine.state == .stopping || model.availableDisplays.isEmpty || (camera.isStarting && !model.isBusy) || (model.updatingAudio && !model.isBusy))
             .keyboardShortcut("r", modifiers: [.command, .shift])
             if let url = model.savedURL {
                 HStack(spacing: 8) {
@@ -70,6 +73,12 @@ struct StudioView: View {
         .background(StudioTheme.paper).foregroundStyle(StudioTheme.ink).tint(StudioTheme.accent)
         .environment(\.locale, Locale(identifier: "en"))
         .onAppear { model.reopenStudio = { openWindow(id: "studio") } }
+        .sheet(isPresented: Binding(
+            get: { model.isChoosingDisplay },
+            set: { if !$0 { model.cancelDisplaySelection() } }
+        )) {
+            ScreenPickerView(model: model, camera: camera)
+        }
         .alert("Horus", isPresented: Binding(
             get: { model.errorMessage != nil || engine.errorMessage != nil || camera.errorMessage != nil },
             set: { if !$0 { clearErrors() } }
@@ -82,7 +91,7 @@ struct StudioView: View {
     private func clearErrors() { model.errorMessage = nil; engine.errorMessage = nil; camera.errorMessage = nil }
 }
 
-private struct CameraPlacementView: View {
+struct CameraPlacementView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var camera: CameraService
     @State private var dragStart: CGPoint?

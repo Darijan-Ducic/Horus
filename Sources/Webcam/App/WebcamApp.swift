@@ -18,7 +18,7 @@ struct HorusApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandMenu("Recording") {
-                Button(model.isBusy ? "Stop Recording" : "Start Recording") {
+                Button(recordingCommandTitle) {
                     model.toggleRecording()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
@@ -29,7 +29,7 @@ struct HorusApp: App {
         MenuBarExtra {
             Button("Open Horus") { model.showStudio() }
             Divider()
-            Button(model.isBusy ? "Stop Recording" : "Start Recording") {
+            Button(recordingCommandTitle) {
                 model.toggleRecording()
             }
             .disabled(model.engine.state == .stopping)
@@ -39,6 +39,11 @@ struct HorusApp: App {
         } label: {
             Image(systemName: model.engine.state == .recording ? "record.circle.fill" : "web.camera")
         }
+    }
+
+    private var recordingCommandTitle: String {
+        if model.preparing || model.isChoosingDisplay { return "Cancel Recording" }
+        return model.isBusy ? "Stop Recording" : "Start Recording"
     }
 }
 

@@ -12,21 +12,28 @@ final class OverlayController: NSObject, NSWindowDelegate {
 
     var normalizedCameraRect: CGRect {
         guard let display = model.selectedDisplay else { return .zero }
-        let frame = cameraPanel?.frame ?? OverlayGeometry.frame(size: model.cameraPanelSize,
+        // A hidden panel may still belong to the preceding recording's screen.
+        let frame = OverlayGeometry.frame(size: model.cameraPanelSize,
             anchor: model.cameraPlacement, within: display.frame)
         return OverlayGeometry.normalizedRect(panelFrame: frame, displayFrame: display.frame)
     }
 
     func showCamera() {
+        guard model.engine.state == .recording, model.camera.isRunning else {
+            hideCamera()
+            return
+        }
         if cameraPanel == nil {
             let panel = makePanel()
             panel.title = "Camera"
-            panel.isMovableByWindowBackground = true
             panel.delegate = self
-            panel.contentView = CameraDragView(rootView: FloatingCameraView(camera: model.camera))
+            let content = CameraDragView(rootView: FloatingCameraView(camera: model.camera))
+            content.movementBounds = { [weak model = self.model] in model?.selectedDisplay?.frame }
+            content.canMove = { [weak model = self.model] in model?.canMoveCamera == true }
+            panel.contentView = content
             cameraPanel = panel
-            moveCamera(to: model.cameraPlacement)
         }
+        moveCamera(to: model.cameraPlacement)
         cameraPanel?.orderFrontRegardless()
         if let frame = cameraPanel?.frame { model.cameraPanelDidMove(frame) }
     }
@@ -42,6 +49,10 @@ final class OverlayController: NSObject, NSWindowDelegate {
     func windowDidMove(_ notification: Notification) {
         guard !isConstraining, let panel = notification.object as? NSPanel, panel === cameraPanel,
               let display = model.selectedDisplay else { return }
+        guard model.canMoveCamera else {
+            moveCamera(to: model.cameraPlacement)
+            return
+        }
         let clamped = OverlayGeometry.clampedFrame(panel.frame, within: display.frame, inset: 24)
         if clamped != panel.frame {
             isConstraining = true
@@ -84,14 +95,35 @@ final class OverlayController: NSObject, NSWindowDelegate {
 
 /// Own the mouse event even when the camera's embedded NSView is the deepest view.
 private final class CameraDragView<Content: View>: NSHostingView<Content> {
-    override var mouseDownCanMoveWindow: Bool { true }
+    var movementBounds: (() -> CGRect?)?
+    var canMove: (() -> Bool)?
+    private var dragOrigin: CGPoint?
+    private var initialFrame: CGRect?
+
+    override var mouseDownCanMoveWindow: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         let radius = min(bounds.width, bounds.height) / 2
         guard radius > 0, hypot(local.x - bounds.midX, local.y - bounds.midY) <= radius else { return nil }
         return self
     }
-    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    override func mouseDown(with event: NSEvent) {
+        guard canMove?() == true, let window else { return }
+        dragOrigin = NSEvent.mouseLocation
+        initialFrame = window.frame
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard canMove?() == true, let window, let dragOrigin, let initialFrame,
+              let bounds = movementBounds?() else { return }
+        let pointer = NSEvent.mouseLocation
+        let proposed = initialFrame.offsetBy(dx: pointer.x - dragOrigin.x, dy: pointer.y - dragOrigin.y)
+        // Clamp before setting the frame so no intermediate drag frame enters another screen.
+        window.setFrame(OverlayGeometry.clampedFrame(proposed, within: bounds, inset: 24), display: true)
+    }
+    override func mouseUp(with event: NSEvent) {
+        dragOrigin = nil
+        initialFrame = nil
+    }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
 }
 
