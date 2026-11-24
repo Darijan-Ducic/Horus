@@ -27,6 +27,8 @@ final class AppModel: ObservableObject {
     private var startedCameraForRecording = false
     private var subscriptions = Set<AnyCancellable>()
     private lazy var overlay = OverlayController(model: self)
+    private let countdownOverlay = CountdownOverlay()
+    private let recordingCountdown = RecordingCountdown()
 
     var isBusy: Bool { preparing || countdown != nil || engine.state != .idle }
     var canMoveCamera: Bool { engine.state != .stopping }
@@ -144,37 +146,47 @@ final class AppModel: ObservableObject {
         startedCameraForRecording = !camera.isRunning
         startTask = Task { [weak self] in
             guard let self else { return }
+            var recordingStarted = false
             defer {
-                if Task.isCancelled && self.startedCameraForRecording {
-                    self.camera.stop()
-                    self.overlay.hideCamera()
+                self.countdownOverlay.hide()
+                if !recordingStarted {
+                    self.overlay.hideRecordingControls()
+                    if self.startedCameraForRecording {
+                        self.camera.stop()
+                        self.overlay.hideCamera()
+                    }
                 }
                 self.startedCameraForRecording = false
                 self.preparing = false
                 self.countdown = nil
                 self.startTask = nil
             }
-            await self.camera.start()
-            guard !Task.isCancelled else { return }
-            guard self.camera.isRunning else {
-                self.errorMessage = self.camera.errorMessage ?? "Camera access is required. Enable Horus in Privacy Settings."
-                return
-            }
-            self.overlay.showCamera()
-            for remaining in (1...3).reversed() {
-                guard !Task.isCancelled else { return }
-                self.countdown = remaining
-                self.overlay.showRecordingControls()
-                do { try await Task.sleep(for: .seconds(1)) }
-                catch { return }
-            }
-            guard !Task.isCancelled else { return }
-            self.countdown = nil
             do {
+                await self.camera.start()
+                try Task.checkCancellation()
+                guard self.camera.isRunning else {
+                    throw RecordingStartupError.cameraUnavailable(self.camera.errorMessage)
+                }
+                try await self.engine.preparePermissions(microphone: self.microphoneEnabled)
+                try Task.checkCancellation()
+                self.overlay.showCamera()
+                try await self.recordingCountdown.run { remaining in
+                    self.countdown = remaining
+                    self.countdownOverlay.show(number: remaining, on: display.frame)
+                    self.overlay.showRecordingControls()
+                }
+                // Remove the last digit before ScreenCaptureKit or a movie writer starts.
+                self.countdownOverlay.hide()
+                self.countdown = nil
+                try Task.checkCancellation()
+                guard self.camera.isRunning else {
+                    throw RecordingStartupError.cameraUnavailable(self.camera.errorMessage)
+                }
                 try await self.engine.start(displayID: display.id, camera: self.camera,
                     overlayRect: self.overlay.normalizedCameraRect, shape: .circle,
                     microphone: self.microphoneEnabled, systemAudio: self.systemAudioEnabled)
                 if Task.isCancelled { await self.engine.stop(); return }
+                recordingStarted = true
                 self.updateRecordedPlacement()
                 self.overlay.showRecordingControls()
                 NSApp.windows.first(where: { $0.identifier?.rawValue == "studio" || $0.title == "Horus" })?.miniaturize(nil)
@@ -194,6 +206,7 @@ final class AppModel: ObservableObject {
             camera.stop()
             overlay.hideCamera()
         }
+        countdownOverlay.hide()
         countdown = nil
         if let pendingStart { await pendingStart.value }
         await engine.stop()
@@ -215,11 +228,28 @@ final class AppModel: ObservableObject {
     func openPrivacy() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") { NSWorkspace.shared.open(url) }
     }
-    func shutdown() { camera.stop(); overlay.close() }
+    func shutdown() {
+        startTask?.cancel()
+        countdown = nil
+        countdownOverlay.close()
+        camera.stop()
+        overlay.close()
+    }
     func finishForTermination() async {
         await stopRecording()
         while engine.state == .stopping { try? await Task.sleep(for: .milliseconds(100)) }
         shutdown()
+    }
+}
+
+private enum RecordingStartupError: LocalizedError {
+    case cameraUnavailable(String?)
+
+    var errorDescription: String? {
+        switch self {
+        case .cameraUnavailable(let message):
+            return message ?? "Camera access is required. Enable Horus in Privacy Settings."
+        }
     }
 }
 

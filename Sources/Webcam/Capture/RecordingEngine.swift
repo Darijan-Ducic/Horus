@@ -34,6 +34,25 @@ final class RecordingEngine: ObservableObject {
     private var latestOverlayRect: CGRect = .zero
     private var latestOverlayShape: CameraShape = .circle
 
+    /// Resolve prompts before the countdown; start also rechecks access in case it changed.
+    func preparePermissions(microphone: Bool) async throws {
+        try Task.checkCancellation()
+        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+            throw RecordingError.screenPermission
+        }
+        try Task.checkCancellation()
+        if microphone {
+            let authorized: Bool
+            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+            case .authorized: authorized = true
+            case .notDetermined: authorized = await AVCaptureDevice.requestAccess(for: .audio)
+            default: authorized = false
+            }
+            try Task.checkCancellation()
+            guard authorized else { throw RecordingError.microphonePermission }
+        }
+    }
+
     func start(displayID: CGDirectDisplayID, camera: CameraService, overlayRect: CGRect,
                shape: CameraShape, microphone: Bool, systemAudio: Bool,
                microphoneGain: Double = 1, systemGain: Double = 1) async throws {
@@ -54,18 +73,7 @@ final class RecordingEngine: ObservableObject {
 
         do {
             try checkStart(id)
-            guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
-                throw RecordingError.screenPermission
-            }
-            if microphone {
-                let authorized: Bool
-                switch AVCaptureDevice.authorizationStatus(for: .audio) {
-                case .authorized: authorized = true
-                case .notDetermined: authorized = await AVCaptureDevice.requestAccess(for: .audio)
-                default: authorized = false
-                }
-                guard authorized else { throw RecordingError.microphonePermission }
-            }
+            try await preparePermissions(microphone: microphone)
             try checkStart(id)
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             try checkStart(id)

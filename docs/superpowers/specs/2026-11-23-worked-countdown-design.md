@@ -1,0 +1,9 @@
+# Horus Worked interface and countdown
+
+The approved design is option 02 Worked from the pencil comparison. Implement its modestly squared controls and black graphite fills in the native macOS application. Use one consistent texture for filled controls, including the full Record button behind its white icon and label; do not reproduce the generated solid rectangle around its label. Preserve the white background, clean Horus logo, San Francisco 14pt semibold/12pt regular text, Ready status, English interface, two audio switches and circular movable camera.
+
+The preview is a simple white rectangular surface with a thin black outline. Switches use rectangular tracks and square white thumbs; keyboard, accessibility and visible On/Off state remain available. The floating recording toolbar shares the same material and square geometry. Real camera frames remain untextured.
+
+Record prepares the camera and necessary permissions before presenting a large centered 3, 2, 1 countdown for three full seconds on the selected display. The nonactivating overlay remains visible above other apps while the user arranges the screen. It does not block mouse input. The studio's Cancel action and existing recording shortcut cancel startup. Remove the countdown before starting the stream. Exclude Horus windows from the movie, composite the circular camera separately, and preserve live movement and independent audio switches.
+
+Validate the countdown order, three waits, cancellation and cleanup with controlled async tests. Run existing synthetic camera composition, movement, video writing, audio mixing and toggle tests. Build/sign the release bundle, inspect the native UI and perform a short authorized real capture if permissions and hardware are available. Inspect the saved MP4 and report any hardware/permission limitation precisely. Install only the verified build, preserving unrelated files and user activity.
