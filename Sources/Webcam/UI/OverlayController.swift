@@ -119,15 +119,18 @@ private struct RecordingControlsView: View {
                 .buttonStyle(.plain).help("Audio controls").accessibilityLabel("Open audio controls")
                 .disabled(engine.state == .stopping)
             Button { model.toggleRecording() } label: {
-                Image(systemName: model.countdown == nil ? "stop.fill" : "xmark")
+                Image(systemName: model.preparing ? "xmark" : "stop.fill")
                     .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 30, height: 30).background(.white.opacity(0.12), in: Circle())
+                    .foregroundStyle(.black)
+                    .frame(width: 30, height: 30)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 2))
             }
             .buttonStyle(.plain).disabled(engine.state == .stopping)
-            .accessibilityLabel(model.countdown == nil ? "Stop recording" : "Cancel recording")
+            .accessibilityLabel(model.preparing ? "Cancel recording" : "Stop recording")
         }
         .foregroundStyle(.white).padding(.horizontal, 16)
-        .frame(width: 242, height: 56).background(StudioTheme.ink, in: Capsule())
+        .frame(width: 242, height: 56)
+        .background(InkSurface(cornerRadius: 2))
     }
 }
 

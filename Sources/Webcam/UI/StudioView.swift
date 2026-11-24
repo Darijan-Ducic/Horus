@@ -36,7 +36,9 @@ struct StudioView: View {
                 Toggle("Mac Audio", isOn: Binding(get: { model.systemAudioEnabled }, set: model.setSystemAudioEnabled))
             }
             .font(.system(size: 12))
-            .toggleStyle(.switch).controlSize(.small)
+            .toggleStyle(PencilSwitchStyle())
+            .frame(width: 220)
+            .frame(maxWidth: .infinity)
             .disabled(!model.canToggleAudio)
             Button { model.toggleRecording() } label: {
                 HStack(spacing: 8) {
@@ -47,7 +49,8 @@ struct StudioView: View {
                 }
                 .frame(maxWidth: .infinity).frame(height: 44)
                 .foregroundStyle(.white)
-                .background(StudioTheme.ink, in: RoundedRectangle(cornerRadius: 12))
+                .background { InkSurface() }
+                .contentShape(RoundedRectangle(cornerRadius: 2))
             }
             .buttonStyle(.plain)
             .disabled(engine.state == .stopping || model.selectedDisplay == nil || (camera.isStarting && !model.isBusy) || (model.updatingAudio && !model.isBusy))
@@ -95,12 +98,12 @@ private struct CameraPlacementView: View {
             let placement = OverlayGeometry.frame(size: CGSize(width: diameter, height: diameter),
                 anchor: model.cameraPlacement, within: area, inset: inset)
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 14).fill(StudioTheme.ink.opacity(0.045))
-                RoundedRectangle(cornerRadius: 14).strokeBorder(StudioTheme.line, lineWidth: 1)
+                Rectangle().fill(StudioTheme.paper)
+                Rectangle().strokeBorder(StudioTheme.ink, lineWidth: 1)
                 ZStack {
                     if camera.isRunning { CameraPreview(session: camera.session).allowsHitTesting(false) }
                     else {
-                        StudioTheme.ink
+                        PencilFill()
                         VStack(spacing: 5) {
                             if camera.isStarting { ProgressView().controlSize(.small).colorScheme(.dark) }
                             else { Image(systemName: "video").font(.system(size: 18, weight: .light)) }
@@ -130,7 +133,7 @@ private struct CameraPlacementView: View {
                 .accessibilityAction(named: Text("Enable camera")) { model.activateCamera() }
                 if !camera.isRunning && !camera.isStarting {
                     Button("Enable camera") { model.activateCamera() }
-                        .font(.system(size: 12)).buttonStyle(.link)
+                        .font(.system(size: 12)).buttonStyle(.plain)
                         .padding(12)
                 }
             }
