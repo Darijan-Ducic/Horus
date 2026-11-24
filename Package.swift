@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "Webcam",
+    name: "Horus",
     platforms: [.macOS(.v15)],
-    products: [.executable(name: "Webcam", targets: ["Webcam"])],
+    products: [.executable(name: "Horus", targets: ["Horus"])],
     targets: [
-        .executableTarget(name: "Webcam", path: "Sources/Webcam"),
-        .testTarget(name: "WebcamTests", dependencies: ["Webcam"])
+        .executableTarget(name: "Horus", path: "Sources/Webcam"),
+        .testTarget(name: "HorusTests", dependencies: ["Horus"], path: "Tests/WebcamTests")
     ],
     swiftLanguageModes: [.v5]
 )

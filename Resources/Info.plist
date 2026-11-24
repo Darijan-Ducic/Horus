@@ -2,23 +2,23 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Webcam</string>
-    <key>CFBundleDisplayName</key><string>Webcam</string>
+    <key>CFBundleName</key><string>Horus</string>
+    <key>CFBundleDisplayName</key><string>Horus</string>
     <key>CFBundleIdentifier</key><string>app.webcam.studio</string>
-    <key>CFBundleExecutable</key><string>Webcam</string>
+    <key>CFBundleExecutable</key><string>Horus</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.2.0</string>
-    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleShortVersionString</key><string>1.3.0</string>
+    <key>CFBundleVersion</key><string>4</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSCameraUsageDescription</key>
-    <string>Webcam uses your camera to show you in the preview and in the videos you record.</string>
+    <string>Horus uses your camera to show you in the preview and in the videos you record.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Webcam uses your microphone to record your voice when you turn Microphone on.</string>
+    <string>Horus uses your microphone to record your voice when you turn Microphone on.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Webcam records sound from your Mac when you turn Mac Audio on.</string>
+    <string>Horus records sound from your Mac when you turn Mac Audio on.</string>
     <key>NSCameraUseContinuityCameraDeviceType</key><true/>
     <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
     <key>CFBundleDevelopmentRegion</key><string>en</string>

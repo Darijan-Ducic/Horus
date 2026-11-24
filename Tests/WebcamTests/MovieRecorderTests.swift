@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreVideo
 import XCTest
-@testable import Webcam
+@testable import Horus
 
 @MainActor
 final class MovieRecorderTests: XCTestCase {
@@ -12,7 +12,7 @@ final class MovieRecorderTests: XCTestCase {
         let url = try await record(camera: camera, in: directory)
 
         XCTAssertFalse(camera.isRunning)
-        XCTAssertTrue(url.lastPathComponent.hasPrefix("Webcam "))
+        XCTAssertTrue(url.lastPathComponent.hasPrefix("Horus "))
         XCTAssertEqual(url.pathExtension, "mp4")
         XCTAssertFalse(url.lastPathComponent.hasPrefix("."))
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -127,7 +127,7 @@ final class MovieRecorderTests: XCTestCase {
 
     private func temporaryDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("WebcamTests-\(UUID())")
+            .appendingPathComponent("HorusTests-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }

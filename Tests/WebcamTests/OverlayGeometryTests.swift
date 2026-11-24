@@ -1,6 +1,6 @@
 import CoreGraphics
 import XCTest
-@testable import Webcam
+@testable import Horus
 
 final class OverlayGeometryTests: XCTestCase {
     func testNormalizesCoordinatesOnDisplayWithNegativeOrigin() {

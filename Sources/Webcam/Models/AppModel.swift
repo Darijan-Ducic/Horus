@@ -157,7 +157,7 @@ final class AppModel: ObservableObject {
             await self.camera.start()
             guard !Task.isCancelled else { return }
             guard self.camera.isRunning else {
-                self.errorMessage = self.camera.errorMessage ?? "Camera access is required. Enable Webcam in Privacy Settings."
+                self.errorMessage = self.camera.errorMessage ?? "Camera access is required. Enable Horus in Privacy Settings."
                 return
             }
             self.overlay.showCamera()
@@ -177,7 +177,7 @@ final class AppModel: ObservableObject {
                 if Task.isCancelled { await self.engine.stop(); return }
                 self.updateRecordedPlacement()
                 self.overlay.showRecordingControls()
-                NSApp.windows.first(where: { $0.identifier?.rawValue == "studio" || $0.title == "Webcam" })?.miniaturize(nil)
+                NSApp.windows.first(where: { $0.identifier?.rawValue == "studio" || $0.title == "Horus" })?.miniaturize(nil)
             } catch {
                 self.overlay.hideRecordingControls()
                 if !(error is CancellationError) && !Task.isCancelled { self.errorMessage = error.localizedDescription }
@@ -204,7 +204,7 @@ final class AppModel: ObservableObject {
     func showStudio() {
         reopenStudio?()
         NSApp.activate(ignoringOtherApps: true)
-        if let window = NSApp.windows.first(where: { $0.title == "Webcam" }) {
+        if let window = NSApp.windows.first(where: { $0.title == "Horus" }) {
             window.deminiaturize(nil)
             window.makeKeyAndOrderFront(nil)
         }

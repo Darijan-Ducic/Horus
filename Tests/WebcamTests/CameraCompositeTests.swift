@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreVideo
 import XCTest
-@testable import Webcam
+@testable import Horus
 
 @MainActor
 final class CameraCompositeTests: XCTestCase {
@@ -139,7 +139,7 @@ final class CameraCompositeTests: XCTestCase {
     }
 
     private func temporaryDirectory() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("WebcamCompositeTests-\(UUID())")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("HorusCompositeTests-\(UUID())")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

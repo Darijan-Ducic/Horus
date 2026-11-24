@@ -2,12 +2,12 @@ import SwiftUI
 import AppKit
 
 @main
-struct WebcamApp: App {
+struct HorusApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
 
     var body: some Scene {
-        Window("Webcam", id: "studio") {
+        Window("Horus", id: "studio") {
             StudioView(model: model, camera: model.camera, engine: model.engine)
                 .onAppear { delegate.model = model }
                 .preferredColorScheme(.light)
@@ -27,7 +27,7 @@ struct WebcamApp: App {
         }
 
         MenuBarExtra {
-            Button("Open Webcam") { model.showStudio() }
+            Button("Open Horus") { model.showStudio() }
             Divider()
             Button(model.isBusy ? "Stop Recording" : "Start Recording") {
                 model.toggleRecording()
@@ -35,7 +35,7 @@ struct WebcamApp: App {
             .disabled(model.engine.state == .stopping)
             Button("Open Downloads") { model.openDownloads() }
             Divider()
-            Button("Quit Webcam") { NSApp.terminate(nil) }
+            Button("Quit Horus") { NSApp.terminate(nil) }
         } label: {
             Image(systemName: model.engine.state == .recording ? "record.circle.fill" : "web.camera")
         }

@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreVideo
 import XCTest
-@testable import Webcam
+@testable import Horus
 
 /// Synthetic PCM and pixels exercise the real encoders without opening microphone or camera hardware.
 @MainActor
@@ -180,7 +180,7 @@ final class AudioRecorderTests: XCTestCase {
     }
 
     private func temporaryDirectory() throws -> URL {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WebcamAudioTests-\(UUID())")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HorusAudioTests-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }

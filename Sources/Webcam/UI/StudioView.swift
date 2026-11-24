@@ -2,11 +2,11 @@ import SwiftUI
 import AppKit
 
 enum StudioTheme {
-    static let paper = Color(red: 0.97, green: 0.96, blue: 0.93)
-    static let ink = Color(red: 0.15, green: 0.17, blue: 0.16)
-    static let muted = Color(red: 0.43, green: 0.45, blue: 0.42)
-    static let orange = Color(red: 0.91, green: 0.32, blue: 0.16)
-    static let line = Color(red: 0.87, green: 0.87, blue: 0.83)
+    static let paper = Color.white
+    static let ink = Color.black
+    static let muted = Color.black.opacity(0.55)
+    static let accent = Color.black
+    static let line = Color.black.opacity(0.14)
 }
 
 struct StudioView: View {
@@ -18,10 +18,16 @@ struct StudioView: View {
     var body: some View {
         VStack(spacing: 18) {
             HStack {
-                Text("Webcam").font(.system(size: 18, weight: .semibold))
+                if let logo = HorusBrand.logo {
+                    Image(nsImage: logo)
+                        .resizable().interpolation(.high).scaledToFit()
+                        .frame(width: 32, height: 26)
+                        .accessibilityHidden(true)
+                }
+                Text("Horus").font(.system(size: 14, weight: .semibold))
                 Spacer()
-                Text(model.statusText).font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(engine.state == .recording ? StudioTheme.orange : StudioTheme.muted)
+                Text(model.statusText).font(.system(size: 12)).monospacedDigit()
+                    .foregroundStyle(engine.state == .recording ? StudioTheme.accent : StudioTheme.muted)
             }
             CameraPlacementView(model: model, camera: camera)
                 .aspectRatio(model.selectedDisplay.map { $0.frame.width / $0.frame.height } ?? 1.6, contentMode: .fit)
@@ -29,7 +35,7 @@ struct StudioView: View {
                 Toggle("Microphone", isOn: Binding(get: { model.microphoneEnabled }, set: model.setMicrophoneEnabled))
                 Toggle("Mac Audio", isOn: Binding(get: { model.systemAudioEnabled }, set: model.setSystemAudioEnabled))
             }
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 12))
             .toggleStyle(.switch).controlSize(.small)
             .disabled(!model.canToggleAudio)
             Button { model.toggleRecording() } label: {
@@ -37,19 +43,19 @@ struct StudioView: View {
                     if engine.state == .stopping { ProgressView().controlSize(.small).colorScheme(.dark) }
                     else { Image(systemName: model.isBusy ? "stop.fill" : "record.circle").font(.system(size: 16)) }
                     Text(engine.state == .stopping ? "Saving…" : model.countdown != nil ? "Cancel" : model.isBusy ? "Stop" : "Record")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                 }
                 .frame(maxWidth: .infinity).frame(height: 44)
                 .foregroundStyle(.white)
-                .background(model.isBusy ? StudioTheme.orange : StudioTheme.ink, in: RoundedRectangle(cornerRadius: 12))
+                .background(StudioTheme.ink, in: RoundedRectangle(cornerRadius: 12))
             }
             .buttonStyle(.plain)
             .disabled(engine.state == .stopping || model.selectedDisplay == nil || (camera.isStarting && !model.isBusy) || (model.updatingAudio && !model.isBusy))
             .keyboardShortcut("r", modifiers: [.command, .shift])
             if let url = model.savedURL {
                 HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text("Saved to Downloads").font(.system(size: 11))
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(StudioTheme.ink)
+                    Text("Saved to Downloads").font(.system(size: 12))
                     Spacer()
                     Button("Open") { NSWorkspace.shared.open(url) }.buttonStyle(.link)
                     Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: { Image(systemName: "folder") }
@@ -58,10 +64,10 @@ struct StudioView: View {
             }
         }
         .padding(22).frame(width: 380)
-        .background(StudioTheme.paper).foregroundStyle(StudioTheme.ink).tint(StudioTheme.orange)
+        .background(StudioTheme.paper).foregroundStyle(StudioTheme.ink).tint(StudioTheme.accent)
         .environment(\.locale, Locale(identifier: "en"))
         .onAppear { model.reopenStudio = { openWindow(id: "studio") } }
-        .alert("Webcam", isPresented: Binding(
+        .alert("Horus", isPresented: Binding(
             get: { model.errorMessage != nil || engine.errorMessage != nil || camera.errorMessage != nil },
             set: { if !$0 { clearErrors() } }
         )) {
@@ -124,7 +130,7 @@ private struct CameraPlacementView: View {
                 .accessibilityAction(named: Text("Enable camera")) { model.activateCamera() }
                 if !camera.isRunning && !camera.isStarting {
                     Button("Enable camera") { model.activateCamera() }
-                        .font(.system(size: 11, weight: .medium)).buttonStyle(.link)
+                        .font(.system(size: 12)).buttonStyle(.link)
                         .padding(12)
                 }
             }

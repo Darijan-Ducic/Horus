@@ -46,7 +46,7 @@ final class CameraService: ObservableObject {
         guard generation == request else { return }
         guard authorized else {
             isStarting = false
-            errorMessage = "Allow Webcam in System Settings → Privacy & Security → Camera."
+            errorMessage = "Allow Horus in System Settings → Privacy & Security → Camera."
             return
         }
 
@@ -104,7 +104,7 @@ private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBuffer
                      AVCaptureSession.didStopRunningNotification] {
             observers.append(center.addObserver(forName: name, object: session, queue: nil) { [weak self] notification in
                 let detail = (notification.userInfo?[AVCaptureSessionErrorKey] as? Error)?.localizedDescription
-                self?.interrupted(message: "The camera stopped unexpectedly. " + (detail ?? "Reconnect it and try turning Webcam on again."))
+                self?.interrupted(message: "The camera stopped unexpectedly. " + (detail ?? "Reconnect it and try turning Horus on again."))
             })
         }
         observers.append(center.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: nil, queue: nil) { [weak self] notification in
@@ -112,7 +112,7 @@ private final class CameraWorker: NSObject, AVCaptureVideoDataOutputSampleBuffer
             self.lock.lock()
             let selected = self.selectedDeviceID == device.uniqueID
             self.lock.unlock()
-            if selected { self.interrupted(message: "The camera was disconnected. Reconnect it and try turning Webcam on again.") }
+            if selected { self.interrupted(message: "The camera was disconnected. Reconnect it and try turning Horus on again.") }
         })
     }
 

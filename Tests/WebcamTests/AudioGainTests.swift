@@ -1,6 +1,6 @@
 import AVFoundation
 import XCTest
-@testable import Webcam
+@testable import Horus
 
 final class AudioGainTests: XCTestCase {
     func testClampsOutOfRangeAndNonFiniteGains() {

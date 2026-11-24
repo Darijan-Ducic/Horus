@@ -317,7 +317,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                                                                         appropriateFor: nil, create: true)
         let date = DateFormatter()
         date.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let basename = "Webcam \(date.string(from: Date())) \(UUID().uuidString.prefix(4))"
+        let basename = "Horus \(date.string(from: Date())) \(UUID().uuidString.prefix(4))"
         finalURL = downloads.appendingPathComponent(basename).appendingPathExtension("mp4")
         temporaryURL = downloads.appendingPathComponent(".\(basename)-recording").appendingPathExtension("mp4")
         writer = try AVAssetWriter(outputURL: temporaryURL, fileType: .mp4)
@@ -760,8 +760,8 @@ private enum RecordingError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .alreadyRecording: return "A recording is already in progress."
-        case .screenPermission: return "Allow Webcam in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app."
-        case .microphonePermission: return "Allow Webcam in System Settings → Privacy & Security → Microphone, or leave Microphone off."
+        case .screenPermission: return "Allow Horus in System Settings → Privacy & Security → Screen & System Audio Recording, then reopen the app."
+        case .microphonePermission: return "Allow Horus in System Settings → Privacy & Security → Microphone, or leave Microphone off."
         case .displayUnavailable: return "The selected display is no longer connected. Reconnect it and try again."
         case .writerSetup: return "The MP4 encoder could not be configured. Try recording again."
         case .writerFailed: return "The video could not be saved. Check available disk space and access to Downloads."

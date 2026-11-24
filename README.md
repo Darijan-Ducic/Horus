@@ -1,6 +1,8 @@
-# Webcam
+# Horus
 
 A minimal native macOS screen recorder. Your camera stays in a movable circle; the recording is saved as one MP4 in Downloads.
+
+Horus uses a black-on-white mark inspired by the Horus outline, without a central iris or pupil. The interface is monochrome. Typography matches the local Baijiu Machine app: macOS San Francisco via SwiftUI `.system`, with 14-point semibold headings and 12-point regular text. No external font installation is needed.
 
 ## Run
 
@@ -8,10 +10,10 @@ Requires macOS 15 or later and Xcode 16 or later to build.
 
 ```sh
 ./scripts/build-app.sh
-open build/Webcam.app
+open build/Horus.app
 ```
 
-You can copy `build/Webcam.app` to Applications. Open `Package.swift` in Xcode to edit the project.
+You can copy `build/Horus.app` to Applications. Open `Package.swift` in Xcode to edit the project.
 
 ## Use
 
@@ -27,20 +29,20 @@ The app’s own windows and controls stay out of the recording. Files are encode
 
 ## Permissions
 
-macOS may request Camera, Microphone, and Screen & System Audio Recording access. If screen permission changes, quit and reopen Webcam. You can review access in System Settings → Privacy & Security. The development bundle is signed ad hoc; rebuilding may require new permission approval.
+macOS may request Camera, Microphone, and Screen & System Audio Recording access. If screen permission changes, quit and reopen Horus. You can review access in System Settings → Privacy & Security. The development bundle is signed ad hoc; rebuilding may require new permission approval.
 
-The camera never starts merely from opening the app. Click Enable camera or Record to start it. Quitting finalizes an active recording before exiting. Closing the main window keeps the floating controls available. The shortcut **⇧⌘R** works while Webcam is active; the floating control and menu bar work while using other apps.
+The camera never starts merely from opening the app. Click Enable camera or Record to start it. Quitting finalizes an active recording before exiting. Closing the main window keeps the floating controls available. The shortcut **⇧⌘R** works while Horus is active; the floating control and menu bar work while using other apps.
 
 ## Verify
 
 ```sh
 swift test
 ./scripts/build-app.sh
-codesign --verify --deep --strict build/Webcam.app
+codesign --verify --deep --strict build/Horus.app
 ```
 
 Tests cover display geometry and inverse placement, screen/camera H.264 composition, mirrored circular camera positioning and movement, AAC mixing, audio switches, and file recovery. They use synthetic media and do not open camera/microphone hardware or capture the private desktop.
 
-Verified November 23, 2026: 46 tests passed, release build completed, and bundle signature verified. Native UI inspection confirmed English labels/menus, independent switches, preview dragging and edge clamping. The test app was closed afterward. See the [current interface](docs/screenshots/webcam-minimal.png).
+Verified November 23, 2026: 46 tests passed, release build completed, and bundle signature verified. Native UI inspection confirmed the Horus name/mark, monochrome controls, Baijiu Machine typography, English labels/menus and independent switches. The test app was closed afterward. See the [current interface](docs/screenshots/horus-minimal.png).
 
 Technical reference: [Apple’s ScreenCaptureKit sample](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos).

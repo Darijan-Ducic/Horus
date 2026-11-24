@@ -111,9 +111,9 @@ private struct RecordingControlsView: View {
 
     var body: some View {
         HStack(spacing: 11) {
-            Circle().fill(StudioTheme.orange).frame(width: 7, height: 7)
+            Circle().fill(.white).frame(width: 7, height: 7)
             Text(model.countdown.map { "Starting in \($0)" } ?? (engine.state == .stopping ? "Saving…" : model.preparing ? "Starting…" : formatDuration(engine.elapsed)))
-                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .font(.system(size: 12)).monospacedDigit()
             Spacer(minLength: 0)
             Button { model.showStudio() } label: { Image(systemName: "switch.2").font(.system(size: 14)) }
                 .buttonStyle(.plain).help("Audio controls").accessibilityLabel("Open audio controls")

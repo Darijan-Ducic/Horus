@@ -1,11 +1,11 @@
 import AVFoundation
 import XCTest
-@testable import Webcam
+@testable import Horus
 
 @MainActor
 final class AudioToggleTests: XCTestCase {
     func testPreparedAudioInputsWithoutSamplesKeepFullScreenVideo() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WebcamSilentAudioTests-\(UUID())")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HorusSilentAudioTests-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let camera = CameraService()

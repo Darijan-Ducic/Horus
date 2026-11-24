@@ -1,29 +1,25 @@
 import AVFoundation
 import CoreVideo
 import XCTest
-@testable import Webcam
+@testable import Horus
 
 @MainActor
 final class MixerExportTests: XCTestCase {
     func testFirstAudioEnabledLaterRetainsLeadingSilentInterval() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WebcamLateAudioTests-\(UUID())")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HorusLateAudioTests-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let recorder = try MovieRecorder(width: 320, height: 180, camera: CameraService(), rect: .zero,
             shape: .circle, microphone: true, systemAudio: true, outputDirectory: directory)
         recorder.setAudioEnabled(microphone: false, systemAudio: false)
         recorder.acceptScreenFrame(try screenFrame())
+        let requestedAt = CMClockGetTime(CMClockGetHostTimeClock())
         recorder.begin()
         let url: URL
+        let capture: ToneCapture
         do {
             try await Task.sleep(for: .milliseconds(600))
-            recorder.setAudioEnabled(microphone: true, systemAudio: false)
-            let start = CMClockGetTime(CMClockGetHostTimeClock())
-            for chunk in 0..<16 {
-                let time = CMTimeAdd(start, CMTime(value: Int64(chunk * 960), timescale: 48_000))
-                recorder.acceptAudioFrameForTesting(try tone(frequency: 500, chunk: chunk, at: time), microphone: true)
-                try await Task.sleep(for: .milliseconds(20))
-            }
+            capture = try await captureTones(recorder, phases: [AudioPhase(system: false)])
             recorder.pause()
             url = try await recorder.finish().get()
         } catch {
@@ -36,13 +32,14 @@ final class MixerExportTests: XCTestCase {
         let (samples, rate) = try decode(track: XCTUnwrap(tracks.first), asset: asset)
         let onset = try XCTUnwrap(samples.firstIndex { abs($0) > 0.01 })
         XCTAssertGreaterThan(Double(onset) / rate, 0.5, "Enabling later must preserve the leading silent video interval")
-        XCTAssertLessThan(Double(onset) / rate, 0.75)
+        let actualWait = CMTimeSubtract(capture.anchor, requestedAt).seconds
+        XCTAssertLessThan(Double(onset) / rate, actualWait + 0.15)
         XCTAssertGreaterThan(amplitude(samples[onset...], frequency: 500, rate: rate), 0.03)
         XCTAssertNil(recorder.warningMessage)
     }
 
     func testLiveAudioSwitchesMuteAndReenableEachSourceInSavedMP4() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WebcamAudioSwitchTests-\(UUID())")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HorusAudioSwitchTests-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let camera = CameraService()
@@ -51,24 +48,12 @@ final class MixerExportTests: XCTestCase {
         recorder.acceptScreenFrame(try screenFrame())
         recorder.begin()
         let url: URL
+        let capture: ToneCapture
         do {
             try await Task.sleep(for: .milliseconds(80))
-            let start = CMClockGetTime(CMClockGetHostTimeClock())
-            for chunk in 0..<64 {
-                if chunk == 16 { recorder.setAudioEnabled(microphone: false, systemAudio: true) }
-                if chunk == 32 { recorder.setAudioEnabled(microphone: true, systemAudio: false) }
-                if chunk == 48 { recorder.setAudioEnabled(microphone: true, systemAudio: true) }
-                let time = CMTimeAdd(start, CMTime(value: Int64(chunk * 960), timescale: 48_000))
-                // Disabled ScreenCaptureKit sources stop delivering buffers; resumed timestamps
-                // must preserve the silent interval rather than collapsing the source timeline.
-                if !(16..<32).contains(chunk) {
-                    recorder.acceptAudioFrameForTesting(try tone(frequency: 500, chunk: chunk, at: time), microphone: true)
-                }
-                if !(32..<48).contains(chunk) {
-                    recorder.acceptAudioFrameForTesting(try tone(frequency: 1_000, chunk: chunk, at: time), microphone: false)
-                }
-                try await Task.sleep(for: .milliseconds(20))
-            }
+            capture = try await captureTones(recorder, phases: [
+                AudioPhase(), AudioPhase(microphone: false), AudioPhase(system: false), AudioPhase()
+            ])
             recorder.pause()
             url = try await recorder.finish().get()
         } catch {
@@ -83,14 +68,8 @@ final class MixerExportTests: XCTestCase {
         let (samples, rate) = try decode(track: XCTUnwrap(tracks.first), asset: asset)
         let onset = try XCTUnwrap(samples.firstIndex { abs($0) > 0.01 })
         var microphone: [Double] = [], system: [Double] = []
-        for segment in 0..<4 {
-            let lower = onset + Int((Double(segment) * 0.32 + 0.06) * rate)
-            let upper = onset + Int((Double(segment) * 0.32 + 0.24) * rate)
-            XCTAssertLessThanOrEqual(upper, samples.count)
-            guard lower < samples.count, upper <= samples.count else {
-                throw NSError(domain: "MixerExportTests.shortAudio", code: 1)
-            }
-            let window = samples[lower..<min(upper, samples.count)]
+        for segment in capture.segments.indices {
+            let window = try measuredWindow(samples, onset: onset, capture: capture, segment: segment, rate: rate)
             microphone.append(amplitude(window, frequency: 500, rate: rate))
             system.append(amplitude(window, frequency: 1_000, rate: rate))
         }
@@ -106,7 +85,7 @@ final class MixerExportTests: XCTestCase {
     }
 
     func testLiveMicrophoneAndSystemGainsSurviveMixedAACExport() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WebcamMixerTests-\(UUID())")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HorusMixerTests-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let camera = CameraService()
@@ -116,16 +95,12 @@ final class MixerExportTests: XCTestCase {
         recorder.acceptScreenFrame(try screenFrame())
         recorder.begin()
         let url: URL
+        let capture: ToneCapture
         do {
             try await Task.sleep(for: .milliseconds(80))
-            let start = CMClockGetTime(CMClockGetHostTimeClock())
-            for chunk in 0..<32 {
-                if chunk == 16 { recorder.updateAudioGains(microphone: 0, system: 1) }
-                let time = CMTimeAdd(start, CMTime(value: Int64(chunk * 960), timescale: 48_000))
-                recorder.acceptAudioFrameForTesting(try tone(frequency: 500, chunk: chunk, at: time), microphone: true)
-                recorder.acceptAudioFrameForTesting(try tone(frequency: 1_000, chunk: chunk, at: time), microphone: false)
-                try await Task.sleep(for: .milliseconds(20))
-            }
+            capture = try await captureTones(recorder, phases: [
+                AudioPhase(systemGain: 0.25), AudioPhase(microphoneGain: 0)
+            ])
             recorder.pause()
             url = try await recorder.finish().get()
         } catch {
@@ -142,14 +117,8 @@ final class MixerExportTests: XCTestCase {
         XCTAssertEqual(CMFormatDescriptionGetMediaSubType(try XCTUnwrap(descriptions.first)), kAudioFormatMPEG4AAC)
         let (samples, rate) = try decode(track: track, asset: asset)
         let onset = try XCTUnwrap(samples.firstIndex { abs($0) > 0.01 }, "The mix must contain audible samples")
-        func window(_ start: Double, _ end: Double) throws -> ArraySlice<Float> {
-            let lower = onset + Int(start * rate), upper = onset + Int(end * rate)
-            XCTAssertLessThanOrEqual(upper, samples.count)
-            guard upper <= samples.count else { throw NSError(domain: "MixerExportTests.shortAudio", code: 1) }
-            return samples[lower..<upper]
-        }
-        // Ignore AAC priming and the gain boundary; each window contains whole tone cycles.
-        let early = try window(0.06, 0.24), late = try window(0.40, 0.58)
+        let early = try measuredWindow(samples, onset: onset, capture: capture, segment: 0, rate: rate)
+        let late = try measuredWindow(samples, onset: onset, capture: capture, segment: 1, rate: rate)
         let microphoneEarly = amplitude(early, frequency: 500, rate: rate)
         let microphoneLate = amplitude(late, frequency: 500, rate: rate)
         let systemEarly = amplitude(early, frequency: 1_000, rate: rate)
@@ -160,6 +129,77 @@ final class MixerExportTests: XCTestCase {
         XCTAssertLessThan(microphoneLate, max(0.004, microphoneEarly * 0.12), "Live microphone mute must persist in the MP4")
         XCTAssertGreaterThan(systemLate, systemEarly * 2, "Live system gain must increase independently")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [url.lastPathComponent])
+    }
+
+    private struct AudioPhase {
+        var microphone = true
+        var system = true
+        var microphoneGain = 1.0
+        var systemGain = 1.0
+    }
+
+    private struct ToneCapture {
+        let anchor: CMTime
+        let segments: [Range<Int>]
+    }
+
+    private func captureTones(_ recorder: MovieRecorder, phases: [AudioPhase]) async throws -> ToneCapture {
+        let anchor = CMClockGetTime(CMClockGetHostTimeClock())
+        let rate = 48_000.0
+        var segments: [Range<Int>] = []
+        var frameCursor = 0
+        func hostFrame() -> Int {
+            Int((CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), anchor).seconds * rate).rounded())
+        }
+        for phase in phases {
+            // Drain the preceding phase before its gate changes, then observe when the new phase
+            // actually begins. This tests saved transitions rather than scheduler latency.
+            await drain(recorder)
+            recorder.setAudioEnabled(microphone: phase.microphone, systemAudio: phase.system)
+            recorder.updateAudioGains(microphone: phase.microphoneGain, system: phase.systemGain)
+            await drain(recorder)
+            let start = max(frameCursor, hostFrame())
+            frameCursor = start
+            for packet in 0..<16 {
+                // Exercise delayed delivery deliberately. Each packet covers all elapsed capture
+                // frames, as a real audio device does, instead of pretending every sleep was 20 ms.
+                try await Task.sleep(for: .milliseconds(packet.isMultiple(of: 4) ? 40 : 20))
+                let end = max(frameCursor + 1, hostFrame())
+                let frames = frameCursor..<end
+                let time = CMTimeAdd(anchor, CMTime(value: Int64(frameCursor), timescale: 48_000))
+                if phase.microphone {
+                    recorder.acceptAudioFrameForTesting(try tone(frequency: 500, frames: frames, at: time), microphone: true)
+                }
+                if phase.system {
+                    recorder.acceptAudioFrameForTesting(try tone(frequency: 1_000, frames: frames, at: time), microphone: false)
+                }
+                frameCursor = end
+            }
+            segments.append(start..<frameCursor)
+        }
+        await drain(recorder)
+        return ToneCapture(anchor: anchor, segments: segments)
+    }
+
+    private func drain(_ recorder: MovieRecorder) async {
+        await withCheckedContinuation { continuation in
+            recorder.queue.async { continuation.resume() }
+        }
+    }
+
+    private func measuredWindow(_ samples: [Float], onset: Int, capture: ToneCapture,
+                                segment: Int, rate: Double) throws -> ArraySlice<Float> {
+        let frames = capture.segments[segment]
+        let origin = capture.segments[0].lowerBound
+        let margin = Int(0.06 * rate)
+        let lower = onset + frames.lowerBound - origin + margin
+        let upper = onset + frames.upperBound - origin - margin
+        XCTAssertGreaterThan(upper - lower, Int(0.1 * rate), "A stable phase must have enough decoded audio to measure")
+        XCTAssertLessThanOrEqual(upper, samples.count)
+        guard lower >= 0, upper > lower, upper <= samples.count else {
+            throw NSError(domain: "MixerExportTests.shortAudio", code: 1)
+        }
+        return samples[lower..<upper]
     }
 
     private func amplitude(_ samples: ArraySlice<Float>, frequency: Double, rate: Double) -> Double {
@@ -207,8 +247,8 @@ final class MixerExportTests: XCTestCase {
         return (decoded, rate)
     }
 
-    private func tone(frequency: Double, chunk: Int, at time: CMTime) throws -> CMSampleBuffer {
-        let count = 960, channels = 2, bytesPerFrame: UInt32 = 8
+    private func tone(frequency: Double, frames: Range<Int>, at time: CMTime) throws -> CMSampleBuffer {
+        let count = frames.count, channels = 2, bytesPerFrame: UInt32 = 8
         var stream = AudioStreamBasicDescription(mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM,
             mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
             mBytesPerPacket: bytesPerFrame, mFramesPerPacket: 1, mBytesPerFrame: bytesPerFrame,
@@ -229,7 +269,7 @@ final class MixerExportTests: XCTestCase {
             totalLengthOut: nil, dataPointerOut: &pointer), noErr)
         try XCTUnwrap(pointer).withMemoryRebound(to: Float.self, capacity: count * channels) { values in
             for frame in 0..<count {
-                let phase = 2 * Double.pi * frequency * Double(chunk * count + frame) / 48_000
+                let phase = 2 * Double.pi * frequency * Double(frames.lowerBound + frame) / 48_000
                 let value = Float(sin(phase) * 0.12)
                 values[frame * channels] = value
                 values[frame * channels + 1] = value
