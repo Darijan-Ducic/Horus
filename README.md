@@ -21,7 +21,7 @@ You can copy `build/Horus.app` to Applications. Open `Package.swift` in Xcode to
 
 1. Click **Enable camera** for a live preview inside the studio, or go straight to **Record** and grant camera access when prompted. The desktop camera appears only once recording begins.
 2. With multiple connected screens, **Record** opens **Choose a screen**. Select a screen using its name or physical layout, position the camera in its preview, then confirm **Record**. A single screen is selected automatically.
-3. **Microphone** switches your voice on or off. **Mac Audio** switches computer sound on or off. These are the only recording options.
+3. **Microphone** switches your voice on or off. **Mac Audio** switches computer sound on or off. Each switch shows **On/Off** and moves its thumb between contrasting states. These are the only recording options.
 4. Press **Record**. After camera and permission preparation, a large **3, 2, 1** appears in the center of your display for three seconds. You can arrange other apps while it counts. **Cancel** stops startup; the floating **Stop** button or menu bar finishes a recording.
 5. Open the completed MP4 from the app or Downloads.
 
@@ -47,6 +47,8 @@ Tests cover screen selection and locked targets, display disconnect/mode changes
 
 Verified November 23, 2026: 62 tests passed, release build completed, and bundle signature verified for Horus 1.5.0 (6). Native inspection exercised the chooser with Built-in Retina Display and ARZOPA, selection changes, camera placement, cancel, and returning to selection after a failed start. Live studio camera preview was exercised; desktop window inspection showed no camera panel during preview/preparation. End-to-end screen/audio capture on this Mac remains pending local approval of Screen & System Audio Recording; the actual attempt stopped at that permission check. Synthetic export tests are not a substitute for that hardware check. The selected visual direction is [02 Worked](docs/design-explorations/2026-11-23-pencil-options/horus-pencil-options.png).
 
-November 25, 2026: Horus 1.5.1 (7) is installed in Applications with the corrected menu bar logo. Native template rendering verified transparent paper, an empty eye center, preserved proportions and light/dark tinting at 18 points high. Release build and bundle signature checks passed.
+November 25, 2026: Horus 1.5.1 (7) introduced the corrected menu bar logo. Native template rendering verified transparent paper, an empty eye center, preserved proportions and light/dark tinting at 18 points high. Release build and bundle signature checks passed.
+
+Horus 1.6.0 (8) updates the audio switches. All **63 tests** pass, including a new queued-audio mute test that decodes the final mixed MP4. The release build is installed and signature-verified. See [audio verification evidence and remaining hardware checks](docs/verification/2026-11-25-audio.md).
 
 Technical reference: [Apple’s ScreenCaptureKit sample](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos).

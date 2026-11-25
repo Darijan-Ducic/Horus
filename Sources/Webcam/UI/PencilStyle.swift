@@ -38,6 +38,7 @@ struct PencilSwitchStyle: ToggleStyle {
 private struct PencilSwitch: View {
     let configuration: ToggleStyleConfiguration
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -46,7 +47,7 @@ private struct PencilSwitch: View {
         } label: {
             HStack(spacing: 14) {
                 configuration.label
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 track
             }
             .contentShape(Rectangle())
@@ -62,18 +63,30 @@ private struct PencilSwitch: View {
     }
 
     private var track: some View {
-        ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+        ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 2).fill(.white)
-            if configuration.isOn { InkSurface() }
+            InkSurface().opacity(configuration.isOn ? 1 : 0)
             RoundedRectangle(cornerRadius: 2)
                 .strokeBorder(.black, lineWidth: 1)
+            Text("On")
+                .foregroundStyle(.white)
+                .frame(width: 38)
+                .opacity(configuration.isOn ? 1 : 0)
+            Text("Off")
+                .foregroundStyle(.black)
+                .frame(width: 38)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .opacity(configuration.isOn ? 0 : 1)
             RoundedRectangle(cornerRadius: 1)
                 .fill(.white)
+                .overlay { InkSurface(cornerRadius: 1).opacity(configuration.isOn ? 0 : 1) }
                 .overlay(RoundedRectangle(cornerRadius: 1).strokeBorder(.black, lineWidth: 1))
                 .frame(width: 22, height: 22)
-                .padding(2)
+                .offset(x: configuration.isOn ? 42 : 4)
         }
-        .frame(width: 48, height: 26)
+        .font(.system(size: 11, weight: .semibold))
+        .frame(width: 68, height: 30)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: configuration.isOn)
         .overlay {
             if isFocused {
                 RoundedRectangle(cornerRadius: 4)
