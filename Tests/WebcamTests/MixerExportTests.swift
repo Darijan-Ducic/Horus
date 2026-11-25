@@ -84,6 +84,58 @@ final class MixerExportTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [url.lastPathComponent])
     }
 
+    func testQueuedAudioCallbacksStayMutedAndBothSourcesReenableInSavedMP4() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HorusQueuedAudioTests-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = try MovieRecorder(width: 320, height: 180, camera: CameraService(), rect: .zero,
+            shape: .circle, microphone: true, systemAudio: true, outputDirectory: directory)
+        recorder.acceptScreenFrame(try screenFrame())
+        recorder.begin()
+        let url: URL
+        let capture: ToneCapture
+        do {
+            try await Task.sleep(for: .milliseconds(80))
+            capture = try await captureTones(recorder, phases: [
+                AudioPhase(), AudioPhase(microphone: false), AudioPhase(microphone: false, system: false),
+                AudioPhase(system: false), AudioPhase()
+            ], feedWhileDisabled: true, queueBeforeDisabling: true)
+            recorder.pause()
+            url = try await recorder.finish().get()
+        } catch {
+            await recorder.cancel()
+            throw error
+        }
+        XCTAssertNil(recorder.warningMessage)
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        XCTAssertEqual(tracks.count, 1)
+        let (samples, rate) = try decode(track: XCTUnwrap(tracks.first), asset: asset)
+        let onset = try XCTUnwrap(samples.firstIndex { abs($0) > 0.01 })
+        let windows = try capture.segments.indices.map {
+            try measuredWindow(samples, onset: onset, capture: capture, segment: $0, rate: rate)
+        }
+        let microphone = windows.map { amplitude($0, frequency: 500, rate: rate) }
+        let system = windows.map { amplitude($0, frequency: 1_000, rate: rate) }
+        XCTAssertGreaterThan(microphone[0], 0.03)
+        XCTAssertGreaterThan(system[0], 0.03)
+        for segment in [1, 2] {
+            XCTAssertLessThan(microphone[segment], max(0.004, microphone[0] * 0.12),
+                              "Microphone callbacks queued before Off must remain muted")
+        }
+        XCTAssertGreaterThan(system[1], system[0] * 0.8, "Microphone Off must leave Mac Audio audible")
+        for segment in [2, 3] {
+            XCTAssertLessThan(system[segment], max(0.004, system[0] * 0.12),
+                              "Mac Audio callbacks queued before Off must remain muted")
+        }
+        let mutedRMS = sqrt(windows[2].reduce(0.0) { $0 + Double($1) * Double($1) } / Double(windows[2].count))
+        XCTAssertLessThan(mutedRMS, 0.004, "Both Off must produce silence even while both routes deliver PCM")
+        XCTAssertGreaterThan(microphone[3], microphone[0] * 0.8, "Microphone must reenable independently")
+        XCTAssertGreaterThan(microphone[4], microphone[0] * 0.8)
+        XCTAssertGreaterThan(system[4], system[0] * 0.8, "Both sources must return after both were muted")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [url.lastPathComponent])
+    }
+
     func testLiveMicrophoneAndSystemGainsSurviveMixedAACExport() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("HorusMixerTests-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -143,7 +195,9 @@ final class MixerExportTests: XCTestCase {
         let segments: [Range<Int>]
     }
 
-    private func captureTones(_ recorder: MovieRecorder, phases: [AudioPhase]) async throws -> ToneCapture {
+    private func captureTones(_ recorder: MovieRecorder, phases: [AudioPhase],
+                              feedWhileDisabled: Bool = false,
+                              queueBeforeDisabling: Bool = false) async throws -> ToneCapture {
         let anchor = CMClockGetTime(CMClockGetHostTimeClock())
         let rate = 48_000.0
         var segments: [Range<Int>] = []
@@ -151,15 +205,44 @@ final class MixerExportTests: XCTestCase {
         func hostFrame() -> Int {
             Int((CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), anchor).seconds * rate).rounded())
         }
+        var previous = AudioPhase()
         for phase in phases {
             // Drain the preceding phase before its gate changes, then observe when the new phase
             // actually begins. This tests saved transitions rather than scheduler latency.
             await drain(recorder)
-            recorder.setAudioEnabled(microphone: phase.microphone, systemAudio: phase.system)
+            let disablesSource = (previous.microphone && !phase.microphone) || (previous.system && !phase.system)
+            var queuedStart: Int?
+            if queueBeforeDisabling && disablesSource {
+                let start = max(frameCursor, hostFrame())
+                queuedStart = start
+                // A delayed callback can contain a backlog captured before Off was requested.
+                // Queue it before changing the gate and keep it long enough to reach the measured
+                // window, so an asynchronous gate change cannot leak PCM unnoticed at its edge.
+                try await Task.sleep(for: .milliseconds(200))
+                let end = max(start + 1, hostFrame())
+                let frames = start..<end
+                let time = CMTimeAdd(anchor, CMTime(value: Int64(start), timescale: 48_000))
+                let microphone = try tone(frequency: 500, frames: frames, at: time)
+                let system = try tone(frequency: 1_000, frames: frames, at: time)
+                let release = DispatchSemaphore(value: 0)
+                await withCheckedContinuation { continuation in
+                    recorder.queue.async {
+                        continuation.resume()
+                        release.wait()
+                    }
+                }
+                recorder.acceptAudioFrameForTesting(microphone, microphone: true)
+                recorder.acceptAudioFrameForTesting(system, microphone: false)
+                recorder.setAudioEnabled(microphone: phase.microphone, systemAudio: phase.system)
+                release.signal()
+                frameCursor = end
+            } else {
+                recorder.setAudioEnabled(microphone: phase.microphone, systemAudio: phase.system)
+            }
             recorder.updateAudioGains(microphone: phase.microphoneGain, system: phase.systemGain)
             await drain(recorder)
-            let start = max(frameCursor, hostFrame())
-            frameCursor = start
+            let start = queuedStart ?? max(frameCursor, hostFrame())
+            frameCursor = max(frameCursor, start)
             for packet in 0..<16 {
                 // Exercise delayed delivery deliberately. Each packet covers all elapsed capture
                 // frames, as a real audio device does, instead of pretending every sleep was 20 ms.
@@ -167,15 +250,16 @@ final class MixerExportTests: XCTestCase {
                 let end = max(frameCursor + 1, hostFrame())
                 let frames = frameCursor..<end
                 let time = CMTimeAdd(anchor, CMTime(value: Int64(frameCursor), timescale: 48_000))
-                if phase.microphone {
+                if phase.microphone || feedWhileDisabled {
                     recorder.acceptAudioFrameForTesting(try tone(frequency: 500, frames: frames, at: time), microphone: true)
                 }
-                if phase.system {
+                if phase.system || feedWhileDisabled {
                     recorder.acceptAudioFrameForTesting(try tone(frequency: 1_000, frames: frames, at: time), microphone: false)
                 }
                 frameCursor = end
             }
             segments.append(start..<frameCursor)
+            previous = phase
         }
         await drain(recorder)
         return ToneCapture(anchor: anchor, segments: segments)
