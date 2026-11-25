@@ -17,6 +17,15 @@ open build/Horus.app
 
 You can copy `build/Horus.app` to Applications. Open `Package.swift` in Xcode to edit the project.
 
+The build script automatically selects a signing identity when exactly one valid **Apple Development** or **Developer ID Application** identity is available. With multiple matching identities, it stops before building and asks you to choose explicitly. List your identities and set the full certificate name or SHA-1 hash:
+
+```sh
+security find-identity -v -p codesigning
+HORUS_CODE_SIGN_IDENTITY="<certificate name or SHA-1 hash>" ./scripts/build-app.sh
+```
+
+The selected certificate uses its normal signing requirements. Use the same stable identity across rebuilds to retain privacy approvals. If no matching identity is available, the script falls back to ad-hoc signing and warns that rebuilding may invalidate Camera, Microphone, and Screen Recording approvals.
+
 ## Use
 
 1. Click **Enable camera** for a live preview inside the studio, or go straight to **Record** and grant camera access when prompted. The desktop camera appears only once recording begins.
@@ -31,7 +40,7 @@ The countdown disappears before capture starts. The app’s own windows and cont
 
 ## Permissions
 
-macOS may request Camera, Microphone, and Screen & System Audio Recording access. If screen permission changes, quit and reopen Horus. You can review access in System Settings → Privacy & Security. The development bundle is signed ad hoc; rebuilding may require new permission approval.
+macOS may request Camera, Microphone, and Screen & System Audio Recording access. If screen permission changes, quit and reopen Horus. You can review access in System Settings → Privacy & Security. Approvals follow the app's signing identity; use stable certificate signing as described above to preserve them across rebuilds.
 
 The camera never starts merely from opening the app. Enable camera shows only the studio preview. The desktop circle stays hidden during preparation and the countdown, and disappears as soon as you stop or cancel. If the chosen screen disconnects or changes layout/resolution during capture, Horus stops and preserves the captured video. Quitting finalizes an active recording before exiting. Closing the main window keeps recording controls available during capture. The shortcut **⇧⌘R** works while Horus is active; the floating control and menu bar work while using other apps.
 
@@ -45,10 +54,14 @@ codesign --verify --deep --strict build/Horus.app
 
 Tests cover screen selection and locked targets, display disconnect/mode changes, cross-monitor camera bounds, inverse placement, screen/camera H.264 composition, mirrored camera movement, AAC mixing, audio switches, file recovery, and the three-second countdown gate and its cancellation. They use synthetic media and do not open camera/microphone hardware or capture the private desktop.
 
-Verified November 23, 2026: 62 tests passed, release build completed, and bundle signature verified for Horus 1.5.0 (6). Native inspection exercised the chooser with Built-in Retina Display and ARZOPA, selection changes, camera placement, cancel, and returning to selection after a failed start. Live studio camera preview was exercised; desktop window inspection showed no camera panel during preview/preparation. End-to-end screen/audio capture on this Mac remains pending local approval of Screen & System Audio Recording; the actual attempt stopped at that permission check. Synthetic export tests are not a substitute for that hardware check. The selected visual direction is [02 Worked](docs/design-explorations/2026-11-23-pencil-options/horus-pencil-options.png).
+Verified November 23, 2026: 62 tests passed, release build completed, and bundle signature verified for Horus 1.5.0 (6). Native inspection exercised the chooser with Built-in Retina Display and ARZOPA, selection changes, camera placement, cancel, and returning to selection after a failed start. Live studio camera preview was exercised; desktop window inspection showed no camera panel during preview/preparation. At that time, end-to-end screen/audio capture was pending local approval of Screen & System Audio Recording, and the attempt stopped at that permission check. The selected visual direction is [02 Worked](docs/design-explorations/2026-11-23-pencil-options/horus-pencil-options.png).
 
 November 25, 2026: Horus 1.5.1 (7) introduced the corrected menu bar logo. Native template rendering verified transparent paper, an empty eye center, preserved proportions and light/dark tinting at 18 points high. Release build and bundle signature checks passed.
 
-Horus 1.6.0 (8) updates the audio switches. All **63 tests** pass, including a new queued-audio mute test that decodes the final mixed MP4. The release build is installed and signature-verified. See [audio verification evidence and remaining hardware checks](docs/verification/2026-11-25-audio.md).
+Horus 1.6.0 (8) updated the audio switches. All **63 tests** passed, including a new queued-audio mute test that decodes the final mixed MP4. Its release build and signature checks passed.
+
+Horus **1.6.1 (9)** is now installed with Apple Development certificate signing and its normal signing requirements. The repeated Screen & System Audio Recording approval failure was traced to macOS retaining an earlier ad-hoc build's code requirement. Stable signing and reauthorization resolved that mismatch. Actual Record/Stop sessions saved playable MP4s to Downloads; decoded PCM verified audio presence in microphone-only and Mac Audio-only recordings.
+
+Live Mac Audio Off → On changes, both live sources together, and a recorded spoken phrase remain unverified. See [audio verification evidence and remaining checks](docs/verification/2026-11-25-audio.md).
 
 Technical reference: [Apple’s ScreenCaptureKit sample](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos).
