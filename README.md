@@ -4,6 +4,8 @@ A minimal native macOS screen recorder. Your camera stays in a movable circle; t
 
 Horus uses a black-on-white mark inspired by the Horus outline, without a central iris or pupil. The monochrome interface uses squared controls with a stable pencil texture across black fills, including behind Record. Typography matches the local Baijiu Machine app: macOS San Francisco via SwiftUI `.system`, with 14-point semibold headings and 12-point regular text. No external font installation is needed.
 
+The menu bar uses the same Horus mark as a transparent native template, adapting to light and dark menu bars. The logo remains visible while recording, with a small recording dot beside it.
+
 ## Run
 
 Requires macOS 15 or later and Xcode 16 or later to build.
@@ -43,6 +45,8 @@ codesign --verify --deep --strict build/Horus.app
 
 Tests cover screen selection and locked targets, display disconnect/mode changes, cross-monitor camera bounds, inverse placement, screen/camera H.264 composition, mirrored camera movement, AAC mixing, audio switches, file recovery, and the three-second countdown gate and its cancellation. They use synthetic media and do not open camera/microphone hardware or capture the private desktop.
 
-Verified November 23, 2026: 62 tests passed, release build completed, and bundle signature verified. Horus 1.5.0 (6) is installed in Applications. Native inspection exercised the chooser with Built-in Retina Display and ARZOPA, selection changes, camera placement, cancel, and returning to selection after a failed start. Live studio camera preview was exercised; desktop window inspection showed no camera panel during preview/preparation. End-to-end screen/audio capture on this Mac remains pending local approval of Screen & System Audio Recording; the actual attempt stopped at that permission check. Synthetic export tests are not a substitute for that hardware check. The selected visual direction is [02 Worked](docs/design-explorations/2026-11-23-pencil-options/horus-pencil-options.png).
+Verified November 23, 2026: 62 tests passed, release build completed, and bundle signature verified for Horus 1.5.0 (6). Native inspection exercised the chooser with Built-in Retina Display and ARZOPA, selection changes, camera placement, cancel, and returning to selection after a failed start. Live studio camera preview was exercised; desktop window inspection showed no camera panel during preview/preparation. End-to-end screen/audio capture on this Mac remains pending local approval of Screen & System Audio Recording; the actual attempt stopped at that permission check. Synthetic export tests are not a substitute for that hardware check. The selected visual direction is [02 Worked](docs/design-explorations/2026-11-23-pencil-options/horus-pencil-options.png).
+
+November 25, 2026: Horus 1.5.1 (7) is installed in Applications with the corrected menu bar logo. Native template rendering verified transparent paper, an empty eye center, preserved proportions and light/dark tinting at 18 points high. Release build and bundle signature checks passed.
 
 Technical reference: [Apple’s ScreenCaptureKit sample](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos).

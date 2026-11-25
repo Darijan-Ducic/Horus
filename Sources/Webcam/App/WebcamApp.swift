@@ -37,7 +37,18 @@ struct HorusApp: App {
             Divider()
             Button("Quit Horus") { NSApp.terminate(nil) }
         } label: {
-            Image(systemName: model.engine.state == .recording ? "record.circle.fill" : "web.camera")
+            HStack(spacing: 3) {
+                if let logo = HorusBrand.menuBarLogo {
+                    Image(nsImage: logo).renderingMode(.template)
+                } else {
+                    Text("H").font(.system(size: 14, weight: .semibold))
+                }
+                if model.engine.state == .recording {
+                    Image(systemName: "circle.fill").font(.system(size: 5))
+                }
+            }
+            .accessibilityLabel(model.engine.state == .recording ? "Horus, recording" : "Horus")
+            .help(model.engine.state == .recording ? "Horus — Recording" : "Horus")
         }
     }
 
