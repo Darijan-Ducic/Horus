@@ -94,65 +94,27 @@ struct StudioView: View {
 struct CameraPlacementView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var camera: CameraService
-    @State private var dragStart: CGPoint?
 
     var body: some View {
         GeometryReader { geometry in
-            let area = CGRect(origin: .zero, size: geometry.size)
-            let display = model.selectedDisplay?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-            let scale = geometry.size.width / max(1, display.width)
-            let desktopCamera = OverlayGeometry.frame(size: model.cameraPanelSize, anchor: model.cameraPlacement, within: display)
-            let diameter = desktopCamera.width * scale
-            let inset = 24 * scale
-            let placement = OverlayGeometry.frame(size: CGSize(width: diameter, height: diameter),
-                anchor: model.cameraPlacement, within: area, inset: inset)
-            ZStack(alignment: .topLeading) {
-                Rectangle().fill(StudioTheme.paper)
-                ZStack {
-                    if camera.isRunning { CameraPreview(session: camera.session).allowsHitTesting(false) }
-                    else {
-                        PencilFill()
-                        VStack(spacing: 5) {
-                            if camera.isStarting { ProgressView().controlSize(.small).colorScheme(.dark) }
-                            else { Image(systemName: "video").font(.system(size: 18, weight: .light)) }
-                        }.foregroundStyle(.white)
-                    }
-                }
-                .frame(width: diameter, height: diameter)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 2))
-                .compositingGroup()
-                .shadow(color: .black.opacity(0.14), radius: 7, y: 3)
-                .contentShape(Circle())
-                .position(x: placement.midX, y: area.height - placement.midY)
-                .onTapGesture { if !camera.isRunning { model.activateCamera() } }
-                .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("cameraPlacement"))
-                    .onChanged { drag in
-                        guard model.canMoveCamera else { return }
-                        if dragStart == nil { dragStart = model.cameraPlacement }
-                        var frame = OverlayGeometry.frame(size: CGSize(width: diameter, height: diameter),
-                            anchor: dragStart ?? model.cameraPlacement, within: area, inset: inset)
-                        frame.origin.x += drag.translation.width
-                        frame.origin.y -= drag.translation.height
-                        model.moveCamera(to: OverlayGeometry.anchor(for: frame, within: area, inset: inset))
-                    }
-                    .onEnded { _ in dragStart = nil })
-                .accessibilityLabel(camera.isRunning ? "Camera preview. Drag to move." : "Enable camera. Drag to position.")
-                .accessibilityAction(named: Text("Enable camera")) { model.activateCamera() }
+            CameraPlacementCanvas(
+                session: camera.session,
+                cameraState: camera.isRunning ? .running : camera.isStarting ? .starting : .inactive,
+                displayFrame: model.selectedDisplay?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900),
+                panelSize: model.cameraPanelSize,
+                anchor: model.cameraPlacement,
+                canMove: model.canMoveCamera,
+                onMove: { model.moveCamera(to: $0) },
+                onActivate: { model.activateCamera() }
+            )
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .overlay(alignment: .topLeading) {
                 if !camera.isRunning && !camera.isStarting {
                     Button("Enable camera") { model.activateCamera() }
                         .font(.system(size: 12)).buttonStyle(.plain)
                         .padding(12)
                 }
             }
-            .frame(width: area.width, height: area.height, alignment: .topLeading)
-            .clipped()
-            .overlay {
-                Rectangle().strokeBorder(StudioTheme.ink, lineWidth: 1)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .coordinateSpace(name: "cameraPlacement")
         }
     }
 }

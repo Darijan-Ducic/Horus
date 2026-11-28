@@ -98,7 +98,7 @@ private struct PencilSwitch: View {
     }
 }
 
-private enum PencilTexture {
+enum PencilTexture {
     static let scale: CGFloat = 2
 
     // Draw once at Retina resolution. A fixed seed keeps the pores and pencil

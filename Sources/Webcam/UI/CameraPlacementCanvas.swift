@@ -1,0 +1,287 @@
+import AppKit
+import AVFoundation
+import QuartzCore
+import SwiftUI
+
+/// Keeps the moving preview and its drawing in one native coordinate system.
+struct CameraPlacementCanvas: NSViewRepresentable {
+    enum CameraState { case inactive, starting, running }
+
+    let session: AVCaptureSession
+    let cameraState: CameraState
+    let displayFrame: CGRect
+    let panelSize: CGSize
+    let anchor: CGPoint
+    let canMove: Bool
+    let onMove: (CGPoint) -> Void
+    let onActivate: () -> Void
+
+    func makeNSView(context: Context) -> CanvasView { CanvasView(frame: .zero) }
+
+    func updateNSView(_ view: CanvasView, context: Context) {
+        view.configure(session: session, cameraState: cameraState, displayFrame: displayFrame,
+                       panelSize: panelSize, anchor: anchor, canMove: canMove,
+                       onMove: onMove, onActivate: onActivate)
+    }
+
+    static func dismantleNSView(_ view: CanvasView, coordinator: ()) { view.dismantle() }
+
+    final class CanvasView: NSView {
+        let bubbleLayer = CALayer()
+        let contentLayer = CALayer()
+        let contentMask = CAShapeLayer()
+        let bubbleBorder = CAShapeLayer()
+        let previewLayer = AVCaptureVideoPreviewLayer()
+        private let placeholderLayer = PencilPlaceholderLayer()
+        private let screenBorder = CAShapeLayer()
+        private let icon = NSImageView()
+        private let spinner = NSProgressIndicator()
+
+        private var cameraState: CameraState = .inactive
+        private var displayFrame = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        private var panelSize = CGSize(width: 220, height: 220)
+        private var anchor = CGPoint(x: 1, y: 0)
+        private var canMove = true
+        private var onMove: ((CGPoint) -> Void)?
+        private var onActivate: (() -> Void)?
+        private var lastLayoutSize = CGSize.zero
+        private var drag: Drag?
+
+        private struct Drag {
+            let pointer: CGPoint
+            let frame: CGRect
+            var crossedThreshold = false
+            var cancelled = false
+        }
+
+        var bubbleFrame: CGRect { bubbleLayer.frame }
+        override var isOpaque: Bool { true }
+        override var isFlipped: Bool { false }
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            layer?.backgroundColor = NSColor.white.cgColor
+            layer?.masksToBounds = true
+            layer?.addSublayer(bubbleLayer)
+            bubbleLayer.shadowColor = NSColor.black.cgColor
+            bubbleLayer.shadowOpacity = 0.14
+            bubbleLayer.shadowRadius = 7
+            bubbleLayer.shadowOffset = CGSize(width: 0, height: -3)
+            bubbleLayer.addSublayer(contentLayer)
+            contentLayer.mask = contentMask
+            contentMask.fillColor = NSColor.black.cgColor
+            contentLayer.addSublayer(placeholderLayer)
+            contentLayer.addSublayer(previewLayer)
+            previewLayer.videoGravity = .resizeAspectFill
+            bubbleLayer.addSublayer(bubbleBorder)
+            bubbleBorder.fillColor = nil
+            bubbleBorder.strokeColor = NSColor.white.withAlphaComponent(0.9).cgColor
+            bubbleBorder.lineWidth = 2
+            screenBorder.fillColor = nil
+            screenBorder.strokeColor = NSColor.black.cgColor
+            screenBorder.lineWidth = 1
+            screenBorder.zPosition = 10
+            layer?.addSublayer(screenBorder)
+
+            icon.image = NSImage(systemSymbolName: "video", accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 18, weight: .light))
+            icon.contentTintColor = .white
+            icon.imageScaling = .scaleProportionallyDown
+            icon.setAccessibilityElement(false)
+            addSubview(icon)
+            spinner.style = .spinning
+            spinner.controlSize = .small
+            spinner.appearance = NSAppearance(named: .darkAqua)
+            spinner.isDisplayedWhenStopped = false
+            spinner.setAccessibilityElement(false)
+            addSubview(spinner)
+            setAccessibilityElement(true)
+            setAccessibilityCustomActions([
+                NSAccessibilityCustomAction(name: "Enable camera") { [weak self] in
+                    self?.activateIfInactive() ?? false
+                }
+            ])
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        func configure(session: AVCaptureSession, cameraState: CameraState, displayFrame: CGRect,
+                       panelSize: CGSize, anchor: CGPoint, canMove: Bool,
+                       onMove: @escaping (CGPoint) -> Void, onActivate: @escaping () -> Void) {
+            if !canMove || self.displayFrame != displayFrame || self.panelSize != panelSize {
+                drag?.cancelled = true
+            }
+            self.cameraState = cameraState
+            self.displayFrame = displayFrame
+            self.panelSize = panelSize
+            self.anchor = anchor
+            self.canMove = canMove
+            self.onMove = onMove
+            self.onActivate = onActivate
+            let activeSession = cameraState == .running ? session : nil
+            if previewLayer.session !== activeSession { previewLayer.session = activeSession }
+            previewLayer.isHidden = cameraState != .running
+            placeholderLayer.isHidden = cameraState == .running
+            icon.isHidden = cameraState != .inactive
+            if cameraState == .starting { spinner.startAnimation(nil) }
+            else { spinner.stopAnimation(nil) }
+            setAccessibilityRole(cameraState == .running ? .image : .button)
+            setAccessibilityLabel(cameraState == .running
+                ? "Camera preview. Drag to move." : "Enable camera. Drag to position.")
+            updateGeometry()
+        }
+
+        func dismantle() {
+            drag = nil
+            spinner.stopAnimation(nil)
+            previewLayer.session = nil
+            onMove = nil
+            onActivate = nil
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor.white.setFill()
+            bounds.fill()
+        }
+
+        override func layout() {
+            super.layout()
+            if lastLayoutSize != bounds.size { drag?.cancelled = true }
+            lastLayoutSize = bounds.size
+            updateGeometry()
+        }
+
+        override func viewDidChangeBackingProperties() {
+            super.viewDidChangeBackingProperties()
+            updateGeometry()
+        }
+
+        private var previewInset: CGFloat { 24 * bounds.width / max(1, displayFrame.width) }
+
+        private func updateGeometry() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let desktopFrame = OverlayGeometry.frame(size: panelSize, anchor: anchor, within: displayFrame)
+            let diameter = desktopFrame.width * bounds.width / max(1, displayFrame.width)
+            let frame = OverlayGeometry.frame(size: CGSize(width: diameter, height: diameter),
+                anchor: anchor, within: bounds, inset: previewInset)
+            bubbleLayer.frame = frame
+            let local = CGRect(origin: .zero, size: frame.size)
+            contentLayer.frame = local
+            contentMask.frame = local
+            contentMask.path = CGPath(ellipseIn: local, transform: nil)
+            bubbleLayer.shadowPath = CGPath(ellipseIn: local, transform: nil)
+            bubbleBorder.frame = local
+            bubbleBorder.path = CGPath(ellipseIn: local.insetBy(dx: 1, dy: 1), transform: nil)
+            placeholderLayer.frame = local
+            previewLayer.frame = local
+            screenBorder.frame = bounds
+            screenBorder.path = CGPath(rect: CGRect(origin: .zero, size: bounds.size).insetBy(dx: 0.5, dy: 0.5),
+                                       transform: nil)
+            let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            for drawingLayer in [bubbleLayer, contentLayer, contentMask, bubbleBorder,
+                                 placeholderLayer, previewLayer, screenBorder] {
+                drawingLayer.contentsScale = scale
+            }
+            placeholderLayer.setNeedsDisplay()
+            if let connection = previewLayer.connection, connection.isVideoMirroringSupported {
+                connection.automaticallyAdjustsVideoMirroring = false
+                connection.isVideoMirrored = true
+            }
+            let iconSize = min(24, frame.width * 0.65)
+            icon.frame = CGRect(x: frame.midX - iconSize / 2, y: frame.midY - iconSize / 2,
+                                width: iconSize, height: iconSize)
+            let spinnerSize = min(16, frame.width * 0.65)
+            spinner.frame = CGRect(x: frame.midX - spinnerSize / 2, y: frame.midY - spinnerSize / 2,
+                                   width: spinnerSize, height: spinnerSize)
+            CATransaction.commit()
+            // A small, opaque canvas redraws both the vacated and occupied regions.
+            needsDisplay = true
+            layer?.setNeedsDisplay()
+            window?.invalidateCursorRects(for: self)
+        }
+
+        private func containsBubble(_ point: CGPoint) -> Bool {
+            let radius = bubbleFrame.width / 2
+            return radius > 0 && hypot(point.x - bubbleFrame.midX, point.y - bubbleFrame.midY) <= radius
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            containsBubble(convert(point, from: superview)) ? self : nil
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            guard containsBubble(point) else { drag = nil; return }
+            drag = Drag(pointer: point, frame: bubbleFrame)
+        }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard var drag else { return }
+            let point = convert(event.locationInWindow, from: nil)
+            let dx = point.x - drag.pointer.x
+            let dy = point.y - drag.pointer.y
+            if hypot(dx, dy) >= 3 { drag.crossedThreshold = true }
+            if !canMove { drag.cancelled = true }
+            self.drag = drag
+            guard drag.crossedThreshold, !drag.cancelled else { return }
+            let proposed = drag.frame.offsetBy(dx: dx, dy: dy)
+            let candidate = OverlayGeometry.anchor(for: proposed, within: bounds, inset: previewInset)
+            anchor = candidate
+            updateGeometry()
+            onMove?(candidate)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            defer { drag = nil }
+            guard let drag, !drag.cancelled, !drag.crossedThreshold, cameraState == .inactive else { return }
+            let point = convert(event.locationInWindow, from: nil)
+            guard hypot(point.x - drag.pointer.x, point.y - drag.pointer.y) < 3,
+                  containsBubble(point) else { return }
+            _ = activateIfInactive()
+        }
+
+        private func activateIfInactive() -> Bool {
+            guard cameraState == .inactive, let onActivate else { return false }
+            onActivate()
+            return true
+        }
+
+        override func accessibilityPerformPress() -> Bool { activateIfInactive() }
+
+        override func resetCursorRects() {
+            if canMove { addCursorRect(bubbleFrame, cursor: .openHand) }
+        }
+
+        override func accessibilityFrame() -> NSRect {
+            guard let window else { return .zero }
+            return window.convertToScreen(convert(bubbleFrame, to: nil))
+        }
+    }
+}
+
+private final class PencilPlaceholderLayer: CALayer {
+    override init() {
+        super.init()
+        needsDisplayOnBoundsChange = true
+    }
+
+    override init(layer: Any) { super.init(layer: layer) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(in context: CGContext) {
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fill(bounds)
+        let image = PencilTexture.image
+        let tile = CGSize(width: CGFloat(image.width) / PencilTexture.scale,
+                          height: CGFloat(image.height) / PencilTexture.scale)
+        for x in stride(from: bounds.minX, to: bounds.maxX, by: tile.width) {
+            for y in stride(from: bounds.minY, to: bounds.maxY, by: tile.height) {
+                context.draw(image, in: CGRect(origin: CGPoint(x: x, y: y), size: tile))
+            }
+        }
+    }
+}
