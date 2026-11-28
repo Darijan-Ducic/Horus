@@ -108,7 +108,6 @@ struct CameraPlacementView: View {
                 anchor: model.cameraPlacement, within: area, inset: inset)
             ZStack(alignment: .topLeading) {
                 Rectangle().fill(StudioTheme.paper)
-                Rectangle().strokeBorder(StudioTheme.ink, lineWidth: 1)
                 ZStack {
                     if camera.isRunning { CameraPreview(session: camera.session).allowsHitTesting(false) }
                     else {
@@ -122,6 +121,7 @@ struct CameraPlacementView: View {
                 .frame(width: diameter, height: diameter)
                 .clipShape(Circle())
                 .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 2))
+                .compositingGroup()
                 .shadow(color: .black.opacity(0.14), radius: 7, y: 3)
                 .contentShape(Circle())
                 .position(x: placement.midX, y: area.height - placement.midY)
@@ -145,6 +145,13 @@ struct CameraPlacementView: View {
                         .font(.system(size: 12)).buttonStyle(.plain)
                         .padding(12)
                 }
+            }
+            .frame(width: area.width, height: area.height, alignment: .topLeading)
+            .clipped()
+            .overlay {
+                Rectangle().strokeBorder(StudioTheme.ink, lineWidth: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
             .coordinateSpace(name: "cameraPlacement")
         }
