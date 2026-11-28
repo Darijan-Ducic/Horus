@@ -35,12 +35,12 @@ struct StudioView: View {
             CameraPlacementView(model: model, camera: camera)
                 .aspectRatio(model.selectedDisplay.map { $0.frame.width / $0.frame.height } ?? 1.6, contentMode: .fit)
             VStack(spacing: 6) {
+                Toggle("Camera", isOn: Binding(get: { model.cameraEnabled }, set: model.setCameraEnabled))
+                    .disabled(!model.canToggleCamera)
                 Toggle("Microphone", isOn: Binding(get: { model.microphoneEnabled }, set: model.setMicrophoneEnabled))
                     .disabled(!model.canToggleAudio)
                 Toggle("Mac Audio", isOn: Binding(get: { model.systemAudioEnabled }, set: model.setSystemAudioEnabled))
                     .disabled(!model.canToggleAudio)
-                Toggle("Camera", isOn: Binding(get: { model.cameraEnabled }, set: model.setCameraEnabled))
-                    .disabled(!model.canToggleCamera)
             }
             .font(.system(size: 12))
             .toggleStyle(PencilSwitchStyle())
