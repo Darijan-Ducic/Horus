@@ -6,7 +6,7 @@ Horus uses a black-on-white mark inspired by the Horus outline, without a centra
 
 The menu bar uses the same Horus mark as a transparent native template, adapting to light and dark menu bars. The logo remains visible while recording, with a small recording dot beside it.
 
-The studio keeps its normal opening size and position. Manual window resizing, zoom, full screen, tiling and window dragging are disabled. The camera circle remains draggable inside the preview and on the selected recording screen.
+The studio keeps its normal opening size. Drag the Horus header to move it; manual resizing, zoom and full screen remain disabled. Dragging the camera circle moves only the camera, inside the preview or on the selected recording screen.
 
 ## Run
 
@@ -30,13 +30,13 @@ The selected certificate uses its normal signing requirements. Use the same stab
 
 ## Use
 
-1. Click **Enable camera** for a live preview inside the studio, or go straight to **Record** and grant camera access when prompted. The desktop camera appears only once recording begins.
+1. **Camera**, **Microphone** and **Mac Audio** start **On**. The camera opens a live preview inside the studio; grant access if prompted. The desktop camera appears only once recording begins.
 2. With multiple connected screens, **Record** opens **Choose a screen**. Select a screen using its name or physical layout, position the camera in its preview, then confirm **Record**. A single screen is selected automatically.
-3. **Microphone** switches your voice on or off. **Mac Audio** switches computer sound on or off. Each switch shows **On/Off** and moves its thumb between contrasting states. These are the only recording options.
+3. **Microphone** switches your voice on or off. **Mac Audio** switches computer sound on or off. Turn **Camera** off to record only the screen and selected audio, with no camera circle. Each switch shows **On/Off** and moves its thumb between contrasting states.
 4. Press **Record**. After camera and permission preparation, a large **3, 2, 1** appears in the center of your display for three seconds. You can arrange other apps while it counts. **Cancel** stops startup; the floating **Stop** button or menu bar finishes a recording.
 5. Open the completed MP4 from the app or Downloads.
 
-The default camera and microphone are selected automatically. The circle has a fixed size and shape. The preview matches the chosen screen’s aspect ratio and placement. Dragging the preview or actual floating camera stays synchronized during recording; the desktop circle is clamped to the chosen physical screen and cannot move onto another one. It remains available across virtual desktops on that screen. The two audio switches can also be changed while recording; enabling the microphone requests permission if needed. Turning it off stops microphone capture.
+The default camera and microphone are selected automatically. The circle has a fixed size and shape. The preview matches the chosen screen’s aspect ratio and placement. Dragging the preview or actual floating camera stays synchronized during recording; the desktop circle is clamped to the chosen physical screen and cannot move onto another one. It remains available across virtual desktops on that screen. All three switches can also be changed while recording. Enabling the microphone or camera requests permission if needed. Turning either off stops that device; Camera Off also gates camera composition immediately, even if a camera frame was already queued.
 
 The countdown disappears before capture starts. The app’s own windows and controls stay out of the recording. Files are encoded as H.264 video with AAC audio, up to 2560 pixels on the long edge at 30 fps. Everything stays on your Mac.
 
@@ -44,7 +44,7 @@ The countdown disappears before capture starts. The app’s own windows and cont
 
 macOS may request Camera, Microphone, and Screen & System Audio Recording access. If screen permission changes, quit and reopen Horus. You can review access in System Settings → Privacy & Security. Approvals follow the app's signing identity; use stable certificate signing as described above to preserve them across rebuilds.
 
-The camera never starts merely from opening the app. Enable camera shows only the studio preview. The desktop circle stays hidden during preparation and the countdown, and disappears as soon as you stop or cancel. If the chosen screen disconnects or changes layout/resolution during capture, Horus stops and preserves the captured video. Quitting finalizes an active recording before exiting. Closing the main window keeps recording controls available during capture. The shortcut **⇧⌘R** works while Horus is active; the floating control and menu bar work while using other apps.
+Opening the studio starts the default camera preview. Camera Off stops it and allows recording without camera access. The desktop circle stays hidden during preparation and the countdown, and disappears as soon as you stop or cancel. If the chosen screen disconnects or changes layout/resolution during capture, Horus stops and preserves the captured video. Quitting finalizes an active recording before exiting. Closing the main window keeps recording controls available during capture. The shortcut **⇧⌘R** works while Horus is active; the floating control and menu bar work while using other apps.
 
 ## Verify
 
@@ -68,6 +68,8 @@ Live Mac Audio Off → On changes, both live sources together, and a recorded sp
 
 November 28, 2026: The line after moving the camera persisted in **1.6.2 (10)** and **1.6.3 (11)**. Horus **1.6.4 (12)** replaced the moving SwiftUI surface with a native canvas, circular mask and native mouse handling. All **36 targeted native-canvas and placement tests** passed. Eight actual horizontal drags with the camera off/on showed no line, and the user confirmed the fix. See [preview verification](docs/verification/2026-11-28-preview-border.md).
 
-Horus **1.6.5 (13)** is installed as the only active copy. It preserves the normal 380 × 405-point studio content instead of restoring a compressed frame, and locks window movement/resizing. All **13 targeted window-policy and native-camera tests** pass. Installed edge/title/background drag attempts left the 380 × 433-point native frame unchanged; the camera still moves independently. See [fixed-window verification](docs/verification/2026-11-28-fixed-window.md).
+Horus **1.6.5 (13)** initially locked the studio window. It preserved the normal 380 × 405-point studio content instead of restoring a compressed frame, and locked window movement/resizing. All **13 targeted window-policy and native-camera tests** passed. Installed edge/title/background drag attempts left the 380 × 433-point native frame unchanged; the camera still moved independently. See [fixed-window verification](docs/verification/2026-11-28-fixed-window.md).
+
+Horus **1.7.2 (17)** is installed as the only active copy. Camera, Microphone and Mac Audio start On; Camera Off records the screen and selected audio without a camera circle. All **86 regression tests** passed, followed by **15 final window-policy/native-camera tests** after the header gesture change. Actual Camera-Off and live On → Off → On sessions saved H.264/AAC MP4s; decoded video confirmed camera visibility and non-silent audio. The studio uses a native header window-drag gesture with fixed dimensions; physical-mouse movement acceptance is pending because app-local automated dragging was inconclusive. See [camera-source verification](docs/verification/2026-11-28-camera-sources.md).
 
 Technical reference: [Apple’s ScreenCaptureKit sample](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos).

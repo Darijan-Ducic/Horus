@@ -6,7 +6,7 @@ struct ScreenPickerView: View {
     @ObservedObject var camera: CameraService
 
     private var canStart: Bool {
-        model.selectedDisplay != nil && !camera.isStarting && !model.updatingAudio
+        model.selectedDisplay != nil && (!model.cameraEnabled || (!camera.isStarting && !model.updatingCamera)) && !model.updatingAudio
     }
 
     var body: some View {
@@ -28,7 +28,7 @@ struct ScreenPickerView: View {
             .frame(height: min(144, CGFloat(model.availableDisplays.count) * 44))
 
             if let display = model.selectedDisplay {
-                Text("Camera position")
+                Text(model.cameraEnabled ? "Camera position" : "Screen preview")
                     .font(.system(size: 12))
                 CameraPlacementView(model: model, camera: camera)
                     .aspectRatio(display.frame.width / max(1, display.frame.height), contentMode: .fit)

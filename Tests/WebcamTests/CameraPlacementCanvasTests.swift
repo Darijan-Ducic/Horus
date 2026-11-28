@@ -23,6 +23,7 @@ final class CameraPlacementCanvasTests: XCTestCase {
         XCTAssertNil(view.hitTest(cornerInParent))
         XCTAssertNil(view.hitTest(CGPoint(x: view.frame.minX + 1, y: view.frame.minY + 1)))
         XCTAssertTrue(view.acceptsFirstMouse(for: nil))
+        XCTAssertFalse(view.mouseDownCanMoveWindow)
         XCTAssertEqual(view.accessibilityLabel(), "Enable camera. Drag to position.")
         view.dismantle()
     }
@@ -179,6 +180,53 @@ final class CameraPlacementCanvasTests: XCTestCase {
         XCTAssertTrue(second.previewLayer.session === session)
         XCTAssertFalse(session.isRunning)
         second.dismantle()
+    }
+
+    func testDisabledCameraHasNoBubbleConnectionOrInteractiveTarget() {
+        let view = makeView()
+        let session = AVCaptureSession()
+        var activations = 0
+        var moves = 0
+        configure(view, session: session, state: .running)
+        configure(view, session: session, state: .disabled,
+                  onMove: { _ in moves += 1 }, onActivate: { activations += 1 })
+        let start = center(view.bubbleFrame)
+        XCTAssertTrue(view.bubbleLayer.isHidden)
+        XCTAssertNil(view.previewLayer.session)
+        XCTAssertFalse(view.isAccessibilityElement())
+        XCTAssertFalse(view.accessibilityPerformPress())
+        XCTAssertNil(view.hitTest(start))
+        view.mouseDown(with: event(.leftMouseDown, at: start))
+        view.mouseDragged(with: event(.leftMouseDragged, at: start.applyingOffset(x: 50)))
+        view.mouseUp(with: event(.leftMouseUp, at: start))
+        XCTAssertEqual(moves, 0)
+        XCTAssertEqual(activations, 0)
+        XCTAssertFalse(session.isRunning)
+        configure(view, session: session, state: .inactive)
+        XCTAssertFalse(view.bubbleLayer.isHidden)
+        XCTAssertTrue(view.isAccessibilityElement())
+        XCTAssertTrue(view.hitTest(center(view.bubbleFrame)) === view)
+        view.dismantle()
+    }
+
+    func testCameraOffCancelsAnExistingDragEvenAfterReenabling() {
+        let view = makeView()
+        var moves = 0
+        var activations = 0
+        let onMove: (CGPoint) -> Void = { _ in moves += 1 }
+        let onActivate = { activations += 1 }
+        configure(view, anchor: CGPoint(x: 0.5, y: 0.5), onMove: onMove, onActivate: onActivate)
+        let start = center(view.bubbleFrame)
+        view.mouseDown(with: event(.leftMouseDown, at: start))
+        view.mouseDragged(with: event(.leftMouseDragged, at: start.applyingOffset(x: 20)))
+        let anchor = OverlayGeometry.anchor(for: view.bubbleFrame, within: view.bounds, inset: 6)
+        configure(view, state: .disabled, anchor: anchor, onMove: onMove, onActivate: onActivate)
+        configure(view, state: .inactive, anchor: anchor, onMove: onMove, onActivate: onActivate)
+        view.mouseDragged(with: event(.leftMouseDragged, at: start.applyingOffset(x: 80)))
+        view.mouseUp(with: event(.leftMouseUp, at: start))
+        XCTAssertEqual(moves, 1)
+        XCTAssertEqual(activations, 0)
+        view.dismantle()
     }
 
     private func makeView() -> CameraPlacementCanvas.CanvasView {

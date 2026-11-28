@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Keeps the moving preview and its drawing in one native coordinate system.
 struct CameraPlacementCanvas: NSViewRepresentable {
-    enum CameraState { case inactive, starting, running }
+    enum CameraState { case disabled, inactive, starting, running }
 
     let session: AVCaptureSession
     let cameraState: CameraState
@@ -57,6 +57,7 @@ struct CameraPlacementCanvas: NSViewRepresentable {
         var bubbleFrame: CGRect { bubbleLayer.frame }
         override var isOpaque: Bool { true }
         override var isFlipped: Bool { false }
+        override var mouseDownCanMoveWindow: Bool { false }
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
@@ -109,7 +110,7 @@ struct CameraPlacementCanvas: NSViewRepresentable {
         func configure(session: AVCaptureSession, cameraState: CameraState, displayFrame: CGRect,
                        panelSize: CGSize, anchor: CGPoint, canMove: Bool,
                        onMove: @escaping (CGPoint) -> Void, onActivate: @escaping () -> Void) {
-            if !canMove || self.displayFrame != displayFrame || self.panelSize != panelSize {
+            if !canMove || cameraState == .disabled || self.displayFrame != displayFrame || self.panelSize != panelSize {
                 drag?.cancelled = true
             }
             self.cameraState = cameraState
@@ -119,6 +120,8 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             self.canMove = canMove
             self.onMove = onMove
             self.onActivate = onActivate
+            bubbleLayer.isHidden = cameraState == .disabled
+            setAccessibilityElement(cameraState != .disabled)
             let activeSession = cameraState == .running ? session : nil
             if previewLayer.session !== activeSession { previewLayer.session = activeSession }
             previewLayer.isHidden = cameraState != .running
@@ -127,8 +130,8 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             if cameraState == .starting { spinner.startAnimation(nil) }
             else { spinner.stopAnimation(nil) }
             setAccessibilityRole(cameraState == .running ? .image : .button)
-            setAccessibilityLabel(cameraState == .running
-                ? "Camera preview. Drag to move." : "Enable camera. Drag to position.")
+            setAccessibilityLabel(cameraState == .disabled ? "Screen preview. Camera off."
+                : cameraState == .running ? "Camera preview. Drag to move." : "Enable camera. Drag to position.")
             updateGeometry()
         }
 
@@ -203,6 +206,7 @@ struct CameraPlacementCanvas: NSViewRepresentable {
         }
 
         private func containsBubble(_ point: CGPoint) -> Bool {
+            guard cameraState != .disabled else { return false }
             let radius = bubbleFrame.width / 2
             return radius > 0 && hypot(point.x - bubbleFrame.midX, point.y - bubbleFrame.midY) <= radius
         }
@@ -253,7 +257,7 @@ struct CameraPlacementCanvas: NSViewRepresentable {
         override func accessibilityPerformPress() -> Bool { activateIfInactive() }
 
         override func resetCursorRects() {
-            if canMove { addCursorRect(bubbleFrame, cursor: .openHand) }
+            if canMove && cameraState != .disabled { addCursorRect(bubbleFrame, cursor: .openHand) }
         }
 
         override func accessibilityFrame() -> NSRect {

@@ -7,8 +7,8 @@ enum StudioWindowPolicy {
 
     /// SwiftUI owns the content size; this policy only limits window interactions.
     static func apply(to window: NSWindow) {
-        window.isMovable = false
-        window.isMovableByWindowBackground = false
+        window.isMovable = true
+        window.isMovableByWindowBackground = true
         window.styleMask.remove(.resizable)
         window.standardWindowButton(.zoomButton)?.isEnabled = false
 

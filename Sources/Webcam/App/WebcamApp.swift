@@ -18,7 +18,7 @@ struct HorusApp: App {
         .windowResizability(.contentSize)
         .defaultSize(width: StudioWindowPolicy.contentSize.width, height: StudioWindowPolicy.contentSize.height)
         .defaultPosition(.center)
-        .windowBackgroundDragBehavior(.disabled)
+        .windowBackgroundDragBehavior(.enabled)
         .restorationBehavior(.disabled)
         .commands {
             CommandGroup(replacing: .newItem) {}

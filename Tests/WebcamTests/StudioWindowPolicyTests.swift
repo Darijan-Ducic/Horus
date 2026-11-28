@@ -4,18 +4,18 @@ import XCTest
 
 @MainActor
 final class StudioWindowPolicyTests: XCTestCase {
-    func testPolicyLocksMovementResizeZoomAndFullScreenWithoutChangingWindowGeometry() {
+    func testPolicyAllowsMovementWhileLockingResizeZoomAndFullScreenWithoutChangingWindowGeometry() {
         let window = makeWindow()
         defer { window.close() }
-        window.isMovable = true
-        window.isMovableByWindowBackground = true
+        window.isMovable = false
+        window.isMovableByWindowBackground = false
         window.collectionBehavior = [.fullScreenPrimary, .fullScreenAllowsTiling, .moveToActiveSpace]
         let initialFrame = window.frame
         let initialContentSize = window.contentView!.frame.size
 
         StudioWindowPolicy.apply(to: window)
 
-        assertLocked(window)
+        assertFixedSizeAndMovable(window)
         XCTAssertTrue(window.collectionBehavior.contains(.moveToActiveSpace))
         XCTAssertEqual(window.frame, initialFrame)
         XCTAssertEqual(window.contentView!.frame.size, initialContentSize)
@@ -38,7 +38,7 @@ final class StudioWindowPolicyTests: XCTestCase {
         let firstBehavior = window.collectionBehavior
         StudioWindowPolicy.apply(to: window)
 
-        assertLocked(window)
+        assertFixedSizeAndMovable(window)
         XCTAssertEqual(window.styleMask, firstStyle)
         XCTAssertEqual(window.collectionBehavior, firstBehavior)
         XCTAssertTrue(window.styleMask.contains(.closable))
@@ -53,17 +53,18 @@ final class StudioWindowPolicyTests: XCTestCase {
         defer { window.close() }
         let configuration = StudioWindowConfiguration.ConfigurationView(frame: .zero)
         window.contentView!.addSubview(configuration)
-        assertLocked(window)
+        assertFixedSizeAndMovable(window)
         XCTAssertEqual(configuration.intrinsicContentSize, .zero)
         XCTAssertNil(configuration.hitTest(.zero))
         XCTAssertFalse(configuration.isAccessibilityElement())
 
         // Model later setup by SwiftUI before the deferred policy application.
-        window.isMovable = true
+        window.isMovable = false
+        window.isMovableByWindowBackground = false
         window.styleMask.insert(.resizable)
         await drainMainQueue()
 
-        assertLocked(window)
+        assertFixedSizeAndMovable(window)
     }
 
     func testDeferredConfigurationUsesItsCurrentWindowAndDoesNotConfigureDetachedWindow() async {
@@ -73,17 +74,17 @@ final class StudioWindowPolicyTests: XCTestCase {
         let configuration = StudioWindowConfiguration.ConfigurationView(frame: .zero)
         first.contentView!.addSubview(configuration)
         configuration.removeFromSuperview()
-        first.isMovable = true
+        first.isMovable = false
         first.styleMask.insert(.resizable)
         second.contentView!.addSubview(configuration)
-        second.isMovable = true
+        second.isMovable = false
         second.styleMask.insert(.resizable)
 
         await drainMainQueue()
 
-        XCTAssertTrue(first.isMovable)
+        XCTAssertFalse(first.isMovable)
         XCTAssertTrue(first.styleMask.contains(.resizable))
-        assertLocked(second)
+        assertFixedSizeAndMovable(second)
     }
 
     private func makeWindow() -> NSWindow {
@@ -94,9 +95,9 @@ final class StudioWindowPolicyTests: XCTestCase {
         return window
     }
 
-    private func assertLocked(_ window: NSWindow, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertFalse(window.isMovable, file: file, line: line)
-        XCTAssertFalse(window.isMovableByWindowBackground, file: file, line: line)
+    private func assertFixedSizeAndMovable(_ window: NSWindow, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(window.isMovable, file: file, line: line)
+        XCTAssertTrue(window.isMovableByWindowBackground, file: file, line: line)
         XCTAssertFalse(window.styleMask.contains(.resizable), file: file, line: line)
         XCTAssertEqual(window.standardWindowButton(.zoomButton)?.isEnabled, false, file: file, line: line)
         XCTAssertTrue(window.collectionBehavior.contains(.fullScreenNone), file: file, line: line)
