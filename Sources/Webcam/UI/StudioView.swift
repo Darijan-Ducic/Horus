@@ -137,7 +137,6 @@ struct CameraPlacementView: View {
                         model.moveCamera(to: OverlayGeometry.anchor(for: frame, within: area, inset: inset))
                     }
                     .onEnded { _ in dragStart = nil })
-                .help("Drag to move your camera")
                 .accessibilityLabel(camera.isRunning ? "Camera preview. Drag to move." : "Enable camera. Drag to position.")
                 .accessibilityAction(named: Text("Enable camera")) { model.activateCamera() }
                 if !camera.isRunning && !camera.isStarting {

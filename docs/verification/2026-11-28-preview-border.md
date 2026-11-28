@@ -18,4 +18,16 @@ ImageRenderer and offscreen NSHostingView probes using the actual view source di
 
 ## Pending on-screen acceptance
 
-Native coordinate drags were unavailable: the computer-use service returned `noWindowsAvailable` while accessibility actions and window snapshots remained available. The user has been asked to drag the installed 1.6.2 circle through the center and against the top boundary, and report whether the stray line returns. That confirmation is still pending. Active-camera rendering was not re-exercised in this task.
+At the initial check, native coordinate drags were unavailable: the computer-use service returned `noWindowsAvailable` while accessibility actions and window snapshots remained available. The user subsequently supplied a screenshot confirming the same line in 1.6.2 after dragging. The border protection did not resolve that artifact.
+
+## Follow-up: 1.6.3 (11)
+
+Once the window was available for native input, dragging the already affected 1.6.2 preview moved the line along with the camera. Moving the pointer away and pressing Escape did not clear it. Enabling the actual camera at the same position retained the line after live pixels appeared, excluding the inactive pencil texture as its sole cause.
+
+The next probe removed only `.help("Drag to move your camera")` from the positioned camera. Three native inactive-camera drags (upward, downward and into the top limit) and two live-camera drags were visually clean. The accessible movement label and named Enable camera action remained; only the native Help property disappeared.
+
+A fresh comparison build reintroduced the help attachment. Its first two automated vertical drags were also clean. Therefore removal of help is a narrowly scoped mitigation candidate, **not a confirmed diagnosis**: restart or physical-pointer event state remains a confound. The automated loop can exercise movement, but does not yet reproduce the user's fresh-state trigger reliably. Pure ImageRenderer/NSHostingView snapshots remain insufficient for this bug.
+
+Version 1.6.3 (11) retains the help removal for physical-mouse acceptance. `swift test --filter OverlayGeometryTests` passes all **27 tests**, with zero failures; no geometry, camera capture, recording or audio code changed. The user must confirm the formerly reliable vertical-drag trigger before this artifact is marked resolved. No new recording or audio playback was started; the brief live camera check was stopped through graceful app shutdown.
+
+The final release was built and installed with the same Apple Development designated requirement. Strict signature and installed-file manifest checks passed. The build bundle was moved into Applications so it does not leave an extra development app; replaced diagnostic bundles were sent to Trash. Native About displays **Horus Version 1.6.3 (11)**, and the inactive camera keeps its accessible movement label and Enable camera action without a Help property. The Ready window remains open only for the requested physical-mouse check.

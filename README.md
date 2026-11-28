@@ -64,6 +64,6 @@ Horus **1.6.1 (9)** is now installed with Apple Development certificate signing 
 
 Live Mac Audio Off → On changes, both live sources together, and a recorded spoken phrase remain unverified. See [audio verification evidence and remaining checks](docs/verification/2026-11-25-audio.md).
 
-November 28, 2026: Horus **1.6.2 (10)** isolates the moving circular preview before applying its shadow, clips preview content to the canvas and draws the screen border above it. All 27 placement tests pass; landscape/portrait renders preserve an unbroken border at the center and all four corners. The update is installed with the same signing requirement. Confirmation of the reported on-screen line after dragging is pending; see [preview verification](docs/verification/2026-11-28-preview-border.md).
+November 28, 2026: Horus **1.6.2 (10)** isolated the circular preview's shadow and protected the canvas border. The user subsequently confirmed that the camera-width line after dragging still appeared. Horus **1.6.3 (11)** removes the native mouse-help attachment from the moving view while retaining accessibility instructions and the camera action. Automated native drags with camera off/on are clean, but the fresh comparison build was also clean, so physical-mouse confirmation remains required. See [preview verification](docs/verification/2026-11-28-preview-border.md).
 
 Technical reference: [Apple’s ScreenCaptureKit sample](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos).
