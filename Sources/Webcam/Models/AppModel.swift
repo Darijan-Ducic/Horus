@@ -17,7 +17,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var systemAudioEnabled = true
     @Published private(set) var updatingCamera = false
     @Published private(set) var updatingAudio = false
-    @Published private(set) var countdown: Int?
+    @Published private(set) var countdown: RecordingCountdown.Phase?
     @Published private(set) var preparing = false
     @Published var errorMessage: String?
     @Published var savedURL: URL?
@@ -40,7 +40,7 @@ final class AppModel: ObservableObject {
     var canToggleCamera: Bool { !preparing && engine.state != .starting && engine.state != .stopping }
     var canToggleAudio: Bool { !preparing && !updatingAudio && engine.state != .starting && engine.state != .stopping }
     var statusText: String {
-        if let countdown { return "Starting in \(countdown)…" }
+        if let countdown { return countdown.statusText }
         if preparing || engine.state == .starting { return "Starting…" }
         switch engine.state {
         case .recording: return formatDuration(engine.elapsed)
@@ -357,13 +357,13 @@ final class AppModel: ObservableObject {
                 try await self.engine.preparePermissions(microphone: self.microphoneEnabled)
                 try Task.checkCancellation()
                 _ = try self.currentRecordingDisplay()
-                try await self.recordingCountdown.run { remaining in
-                    self.countdown = remaining
+                try await self.recordingCountdown.run { phase in
+                    self.countdown = phase
                     // The locked frame is valid until a topology change cancels this run.
-                    self.countdownOverlay.show(number: remaining, on: display.frame)
+                    self.countdownOverlay.show(phase: phase, on: display.frame)
                     self.overlay.showRecordingControls()
                 }
-                // Remove the last digit before ScreenCaptureKit or a movie writer starts.
+                // Remove START before ScreenCaptureKit or a movie writer starts.
                 self.countdownOverlay.hide()
                 self.countdown = nil
                 try Task.checkCancellation()

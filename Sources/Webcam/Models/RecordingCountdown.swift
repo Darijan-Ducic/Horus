@@ -1,8 +1,22 @@
 import Foundation
 
-/// A monotonic three-second gate. The screen and any caller side effects stay outside the timer.
+/// A monotonic start-sequence gate. The screen and any caller side effects stay outside the timer.
 @MainActor
 struct RecordingCountdown {
+    enum Phase: String, CaseIterable {
+        case one = "1"
+        case two = "2"
+        case three = "3"
+        case start = "START"
+
+        var displayText: String { rawValue }
+        var duration: Duration { self == .start ? .milliseconds(500) : .seconds(1) }
+        var statusText: String { self == .start ? "Starting…" : "Get ready… \(displayText)" }
+        var accessibilityLabel: String {
+            self == .start ? "Recording starting" : "Recording start sequence, \(displayText) of 3"
+        }
+    }
+
     typealias Instant = ContinuousClock.Instant
     private let now: () -> Instant
     private let sleepUntil: (Instant) async throws -> Void
@@ -15,14 +29,15 @@ struct RecordingCountdown {
         self.sleepUntil = sleepUntil
     }
 
-    func run(show: (Int) -> Void) async throws {
+    func run(show: (Phase) -> Void) async throws {
         var deadline: Instant?
-        for remaining in (1...3).reversed() {
+        for phase in Phase.allCases {
             try Task.checkCancellation()
-            show(remaining)
-            // Begin timing after the first digit is presented. Absolute deadlines prevent
-            // later rendering and scheduler delays from accumulating across the three waits.
-            let nextDeadline = (deadline ?? now()).advanced(by: .seconds(1))
+            show(phase)
+            // Every phase gets its full visible hold, including after a late wake or rendering
+            // delay. Keep the deadlines monotonic without rushing through overdue phases.
+            let presentedAt = now()
+            let nextDeadline = max(deadline ?? presentedAt, presentedAt).advanced(by: phase.duration)
             deadline = nextDeadline
             try await sleepUntil(nextDeadline)
             try Task.checkCancellation()

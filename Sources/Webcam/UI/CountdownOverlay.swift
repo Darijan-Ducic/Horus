@@ -6,7 +6,7 @@ import SwiftUI
 final class CountdownOverlay {
     private var panel: NSPanel?
 
-    func show(number: Int, on displayFrame: CGRect) {
+    func show(phase: RecordingCountdown.Phase, on displayFrame: CGRect) {
         let size = CGSize(width: 270, height: 270)
         if panel == nil {
             let panel = CountdownPanel(contentRect: .zero,
@@ -22,7 +22,7 @@ final class CountdownOverlay {
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             self.panel = panel
         }
-        panel?.contentView = NSHostingView(rootView: CountdownCard(number: number))
+        panel?.contentView = NSHostingView(rootView: CountdownCard(phase: phase))
         panel?.setFrame(CGRect(x: displayFrame.midX - size.width / 2,
                               y: displayFrame.midY - size.height / 2,
                               width: size.width, height: size.height), display: true)
@@ -39,16 +39,19 @@ private final class CountdownPanel: NSPanel {
 }
 
 private struct CountdownCard: View {
-    let number: Int
+    let phase: RecordingCountdown.Phase
 
     var body: some View {
-        Text("\(number)")
-            .font(.system(size: 200, weight: .semibold, design: .default))
+        Text(phase.displayText)
+            .font(.system(size: phase == .start ? 64 : 200, weight: .semibold, design: .default))
             .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
             .foregroundStyle(.white)
+            .padding(.horizontal, 20)
             .frame(width: 270, height: 270)
             .background(PencilFill())
             .overlay(Rectangle().strokeBorder(.white.opacity(0.85), lineWidth: 1))
-            .accessibilityLabel("Recording starts in \(number) seconds")
+            .accessibilityLabel(phase.accessibilityLabel)
     }
 }
