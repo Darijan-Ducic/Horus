@@ -33,6 +33,7 @@ final class RecordingEngine: ObservableObject {
     private var systemGain: Double = 1
     private var latestOverlayRect: CGRect = .zero
     private var latestOverlayShape: CameraShape = .circle
+    private var latestCameraEnabled = true
 
     /// Resolve prompts before the countdown; start also rechecks access in case it changed.
     func preparePermissions(microphone: Bool) async throws {
@@ -55,7 +56,8 @@ final class RecordingEngine: ObservableObject {
 
     func start(displayID: CGDirectDisplayID, camera: CameraService, overlayRect: CGRect,
                shape: CameraShape, microphone: Bool, systemAudio: Bool,
-               microphoneGain: Double = 1, systemGain: Double = 1) async throws {
+               microphoneGain: Double = 1, systemGain: Double = 1,
+               cameraEnabled: Bool = true) async throws {
         guard state == .idle else { throw RecordingError.alreadyRecording }
         guard !audioUpdateInProgress else { throw RecordingError.audioUpdateBusy }
         let id = UUID()
@@ -70,6 +72,7 @@ final class RecordingEngine: ObservableObject {
         systemAudioEnabled = systemAudio
         latestOverlayRect = overlayRect
         latestOverlayShape = shape
+        latestCameraEnabled = cameraEnabled
 
         do {
             try checkStart(id)
@@ -105,7 +108,8 @@ final class RecordingEngine: ObservableObject {
             let movie = try MovieRecorder(width: config.width, height: config.height, camera: camera,
                                           rect: latestOverlayRect, shape: latestOverlayShape,
                                           microphone: true, systemAudio: true,
-                                          microphoneGain: self.microphoneGain, systemGain: self.systemGain)
+                                          microphoneGain: self.microphoneGain, systemGain: self.systemGain,
+                                          cameraEnabled: latestCameraEnabled)
             movie.setAudioEnabled(microphone: microphone, systemAudio: systemAudio)
             movie.onFailure = { [weak self] error in
                 Task { @MainActor [weak self] in
@@ -157,6 +161,12 @@ final class RecordingEngine: ObservableObject {
         latestOverlayRect = rect
         latestOverlayShape = shape
         recorder?.updateOverlay(rect: rect, shape: shape)
+    }
+
+    /// Camera visibility is independent of capture permissions and the camera's latest frame.
+    func setCameraEnabled(_ enabled: Bool) {
+        latestCameraEnabled = enabled
+        recorder?.setCameraEnabled(enabled)
     }
 
     func updateAudioGains(microphone: Double, system: Double) {
@@ -268,6 +278,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private(set) var warningMessage: String?
     #if DEBUG
     var audioExportFailureForTesting: Error?
+    private var encodedVideoFrameCount = 0
     #endif
 
     private let writer: AVAssetWriter
@@ -275,6 +286,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
     private let systemInput: AVAssetWriterInput?
     private let microphoneInput: AVAssetWriterInput?
+    private let camera: CameraService
     private let cameraFrameProvider: () -> CVPixelBuffer?
     private let context = CIContext(options: [.cacheIntermediates: false])
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -302,6 +314,8 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private let audioEnableLock = NSLock()
     private var microphoneEnabled: Bool
     private var systemAudioEnabled: Bool
+    private let cameraEnableLock = NSLock()
+    private var cameraEnabled: Bool
     private var startClock: DispatchTime?
     private var firstFailure: Error?
     private var maskKey: String?
@@ -311,8 +325,11 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     init(width: Int, height: Int, camera: CameraService, rect: CGRect, shape: CameraShape,
          microphone: Bool, systemAudio: Bool, microphoneGain: Double = 1, systemGain: Double = 1,
          outputDirectory: URL? = nil,
-         cameraFrameProvider: (() -> CVPixelBuffer?)? = nil) throws {
+         cameraFrameProvider: (() -> CVPixelBuffer?)? = nil,
+         cameraEnabled: Bool = true) throws {
+        self.camera = camera
         self.cameraFrameProvider = cameraFrameProvider ?? { camera.latestPixelBuffer() }
+        self.cameraEnabled = cameraEnabled
         self.rect = Self.clamped(rect)
         self.shape = shape
         self.microphoneGain = AudioGain.clamped(microphoneGain)
@@ -384,6 +401,15 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     #if DEBUG
+    /// Read on the writer queue so tests can observe completed renders without assuming startup speed.
+    func videoFrameCountForTesting() async -> Int {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                continuation.resume(returning: encodedVideoFrameCount)
+            }
+        }
+    }
+
     func acceptAudioFrameForTesting(_ buffer: CMSampleBuffer, microphone: Bool) {
         queue.async { [self] in
             if microphone {
@@ -417,6 +443,19 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         microphoneEnabled = microphone
         systemAudioEnabled = systemAudio
         audioEnableLock.unlock()
+    }
+
+    /// Change the gate synchronously so already-queued renders honor Off, even with a stale frame.
+    func setCameraEnabled(_ enabled: Bool) {
+        cameraEnableLock.lock()
+        cameraEnabled = enabled
+        cameraEnableLock.unlock()
+    }
+
+    private func cameraIsEnabled() -> Bool {
+        cameraEnableLock.lock()
+        defer { cameraEnableLock.unlock() }
+        return cameraEnabled
     }
 
     private func enabledGain(_ gain: Double, microphone: Bool) -> Double {
@@ -573,7 +612,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 image = image.transformed(by: CGAffineTransform(scaleX: bounds.width / image.extent.width,
                                                                 y: bounds.height / image.extent.height))
             }
-            if let cameraFrame = cameraFrameProvider() {
+            if cameraIsEnabled(), let cameraFrame = cameraFrameProvider() {
                 image = compositeCamera(cameraFrame, over: image)
             }
             context.render(image, to: output, bounds: bounds, colorSpace: colorSpace)
@@ -582,6 +621,9 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 return
             }
             latestVideoTime = timestamp
+            #if DEBUG
+            encodedVideoFrameCount += 1
+            #endif
         }
     }
 

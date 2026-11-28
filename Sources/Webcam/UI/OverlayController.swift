@@ -19,7 +19,8 @@ final class OverlayController: NSObject, NSWindowDelegate {
     }
 
     func showCamera() {
-        guard model.engine.state == .recording, model.camera.isRunning else {
+        guard CameraSourcePolicy.showsOverlay(enabled: model.cameraEnabled,
+            running: model.camera.isRunning, recording: model.engine.state == .recording) else {
             hideCamera()
             return
         }
@@ -148,7 +149,7 @@ private struct RecordingControlsView: View {
                 .font(.system(size: 12)).monospacedDigit()
             Spacer(minLength: 0)
             Button { model.showStudio() } label: { Image(systemName: "switch.2").font(.system(size: 14)) }
-                .buttonStyle(.plain).help("Audio controls").accessibilityLabel("Open audio controls")
+                .buttonStyle(.plain).help("Camera and audio controls").accessibilityLabel("Open camera and audio controls")
                 .disabled(engine.state == .stopping)
             Button { model.toggleRecording() } label: {
                 Image(systemName: model.preparing ? "xmark" : "stop.fill")
