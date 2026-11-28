@@ -6,6 +6,8 @@ Horus uses a black-on-white mark inspired by the Horus outline, without a centra
 
 The menu bar uses the same Horus mark as a transparent native template, adapting to light and dark menu bars. The logo remains visible while recording, with a small recording dot beside it.
 
+The studio keeps its normal opening size and position. Manual window resizing, zoom, full screen, tiling and window dragging are disabled. The camera circle remains draggable inside the preview and on the selected recording screen.
+
 ## Run
 
 Requires macOS 15 or later and Xcode 16 or later to build.
@@ -64,6 +66,8 @@ Horus **1.6.1 (9)** was installed with Apple Development certificate signing and
 
 Live Mac Audio Off → On changes, both live sources together, and a recorded spoken phrase remain unverified. See [audio verification evidence and remaining checks](docs/verification/2026-11-25-audio.md).
 
-November 28, 2026: The line after moving the camera persisted in **1.6.2 (10)** and **1.6.3 (11)**. The user clarified that the trigger is horizontal motion. Horus **1.6.4 (12)** replaces the moving SwiftUI surface with a native canvas, circular mask and native mouse handling. All **36 targeted native-canvas and placement tests** pass. The signed update is installed as the only active copy. Eight actual horizontal drags with the camera off/on showed no line, including both canvas limits; physical-mouse confirmation remains pending. See [preview verification](docs/verification/2026-11-28-preview-border.md).
+November 28, 2026: The line after moving the camera persisted in **1.6.2 (10)** and **1.6.3 (11)**. Horus **1.6.4 (12)** replaced the moving SwiftUI surface with a native canvas, circular mask and native mouse handling. All **36 targeted native-canvas and placement tests** passed. Eight actual horizontal drags with the camera off/on showed no line, and the user confirmed the fix. See [preview verification](docs/verification/2026-11-28-preview-border.md).
+
+Horus **1.6.5 (13)** is installed as the only active copy. It preserves the normal 380 × 405-point studio content instead of restoring a compressed frame, and locks window movement/resizing. All **13 targeted window-policy and native-camera tests** pass. Installed edge/title/background drag attempts left the 380 × 433-point native frame unchanged; the camera still moves independently. See [fixed-window verification](docs/verification/2026-11-28-fixed-window.md).
 
 Technical reference: [Apple’s ScreenCaptureKit sample](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos).

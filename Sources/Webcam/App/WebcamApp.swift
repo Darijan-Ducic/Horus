@@ -11,10 +11,15 @@ struct HorusApp: App {
             StudioView(model: model, camera: model.camera, engine: model.engine)
                 .onAppear { delegate.model = model }
                 .preferredColorScheme(.light)
+                .windowResizeBehavior(.disabled)
+                .windowFullScreenBehavior(.disabled)
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
+        .defaultSize(width: StudioWindowPolicy.contentSize.width, height: StudioWindowPolicy.contentSize.height)
         .defaultPosition(.center)
+        .windowBackgroundDragBehavior(.disabled)
+        .restorationBehavior(.disabled)
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandMenu("Recording") {

@@ -69,8 +69,10 @@ struct StudioView: View {
                 }
             }
         }
-        .padding(22).frame(width: 380)
+        .padding(22)
+        .frame(width: StudioWindowPolicy.contentSize.width, height: StudioWindowPolicy.contentSize.height)
         .background(StudioTheme.paper).foregroundStyle(StudioTheme.ink).tint(StudioTheme.accent)
+        .background { StudioWindowConfiguration().frame(width: 0, height: 0) }
         .environment(\.locale, Locale(identifier: "en"))
         .onAppear { model.reopenStudio = { openWindow(id: "studio") } }
         .sheet(isPresented: Binding(
