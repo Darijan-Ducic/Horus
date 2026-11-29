@@ -58,7 +58,7 @@ struct HorusApp: App {
     }
 
     private var recordingCommandTitle: String {
-        if model.preparing || model.isChoosingDisplay { return "Cancel Recording" }
+        if model.preparing { return "Cancel Recording" }
         return model.isBusy ? "Stop Recording" : "Start Recording"
     }
 }

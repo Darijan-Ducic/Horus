@@ -18,17 +18,38 @@ struct CaptureDisplay: Identifiable, Equatable {
     }
 }
 
+struct RecordingDisplayOption: Identifiable, Equatable {
+    let number: Int
+    let display: CaptureDisplay
+
+    var id: CGDirectDisplayID { display.id }
+    var shortTitle: String { "Screen \(number)" }
+    var title: String {
+        let name = display.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "\(shortTitle) · \(name.isEmpty ? "Display" : name)"
+    }
+}
+
 /// The inventory may change while a recording keeps its original physical target.
 struct ScreenSelection {
     private(set) var availableDisplays: [CaptureDisplay] = []
     private(set) var selectedID: CGDirectDisplayID?
     private(set) var lockedDisplay: CaptureDisplay?
-    private var selectionWasInvalidated = false
+    // Keep the chosen Screen N label stable while validating against the full live inventory.
+    private var lockedOptions: [RecordingDisplayOption]?
+
+    var displayOptions: [RecordingDisplayOption] {
+        lockedOptions ?? availableDisplays.prefix(3).enumerated().map {
+            RecordingDisplayOption(number: $0.offset + 1, display: $0.element)
+        }
+    }
 
     var selectedDisplay: CaptureDisplay? {
         lockedDisplay ?? availableDisplays.first(where: { $0.id == selectedID })
     }
-    var requiresChoice: Bool { availableDisplays.count > 1 }
+    var selectedDisplayOption: RecordingDisplayOption? {
+        displayOptions.first(where: { $0.id == selectedID })
+    }
     var isLocked: Bool { lockedDisplay != nil }
     var lockedTargetIsValid: Bool {
         guard let lockedDisplay else { return true }
@@ -41,33 +62,29 @@ struct ScreenSelection {
     mutating func refresh(_ displays: [CaptureDisplay]) {
         availableDisplays = displays
         guard !isLocked else { return }
-        if let selectedID, !displays.contains(where: { $0.id == selectedID }) {
-            self.selectedID = nil
-            // A disconnected choice must not turn into a different screen at confirmation.
-            selectionWasInvalidated = true
-        }
-        if selectedID == nil, !selectionWasInvalidated, displays.count == 1 {
-            selectedID = displays[0].id
+        if !displayOptions.contains(where: { $0.id == selectedID }) {
+            selectedID = displayOptions.first?.id
         }
     }
 
     @discardableResult
     mutating func choose(id: CGDirectDisplayID) -> Bool {
-        guard !isLocked, availableDisplays.contains(where: { $0.id == id }) else { return false }
+        guard !isLocked, displayOptions.contains(where: { $0.id == id }) else { return false }
         selectedID = id
-        selectionWasInvalidated = false
         return true
     }
 
     @discardableResult
     mutating func lockSelection() -> CaptureDisplay? {
         guard lockedTargetIsValid, let selectedDisplay else { return nil }
+        if !isLocked { lockedOptions = displayOptions }
         lockedDisplay = selectedDisplay
         return selectedDisplay
     }
 
     mutating func unlock() {
         lockedDisplay = nil
+        lockedOptions = nil
         refresh(availableDisplays)
     }
 }

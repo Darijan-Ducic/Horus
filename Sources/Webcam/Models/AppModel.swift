@@ -9,7 +9,6 @@ final class AppModel: ObservableObject {
     let engine = RecordingEngine()
     let cameraPanelSize = CGSize(width: 220, height: 220)
     @Published private(set) var availableDisplays: [CaptureDisplay] = []
-    @Published private(set) var isChoosingDisplay = false
     @Published private(set) var selectedDisplay: CaptureDisplay?
     @Published private(set) var cameraPlacement = CGPoint(x: 1, y: 0)
     @Published private(set) var cameraEnabled = true
@@ -34,7 +33,10 @@ final class AppModel: ObservableObject {
     private let countdownOverlay = CountdownOverlay()
     private let recordingCountdown = RecordingCountdown()
 
-    var isBusy: Bool { isChoosingDisplay || preparing || countdown != nil || engine.state != .idle }
+    var isBusy: Bool { preparing || countdown != nil || engine.state != .idle }
+    var recordingDisplayOptions: [RecordingDisplayOption] { screenSelection.displayOptions }
+    var selectedDisplayOption: RecordingDisplayOption? { screenSelection.selectedDisplayOption }
+    var canSelectDisplay: Bool { !isBusy }
     var canMoveCamera: Bool { cameraEnabled && engine.state != .stopping }
     // Keep Off available while an enable request is awaiting camera permission.
     var canToggleCamera: Bool { !preparing && engine.state != .starting && engine.state != .stopping }
@@ -284,42 +286,15 @@ final class AppModel: ObservableObject {
             errorMessage = "No screen is available to record. Connect a screen and try again."
             return
         }
-        if screenSelection.requiresChoice {
-            isChoosingDisplay = true
-            showStudio()
-            return
-        }
-        // A fresh Record action may automatically choose its only connected screen.
-        screenSelection.choose(id: availableDisplays[0].id)
         guard let display = screenSelection.lockSelection() else { return }
         selectedDisplay = display
         beginRecording(display: display)
     }
 
-    func chooseDisplay(id: CGDirectDisplayID) {
-        guard isChoosingDisplay, screenSelection.choose(id: id) else { return }
+    func selectRecordingDisplay(id: CGDirectDisplayID) {
+        guard canSelectDisplay, screenSelection.choose(id: id) else { return }
         selectedDisplay = screenSelection.selectedDisplay
         overlay.moveCamera(to: cameraPlacement)
-    }
-
-    func confirmDisplaySelection() {
-        guard isChoosingDisplay, (!cameraEnabled || (!camera.isStarting && !updatingCamera)), !updatingAudio else { return }
-        refreshDisplayInventory()
-        guard let display = screenSelection.lockSelection() else {
-            errorMessage = "The selected screen is no longer available. Choose a connected screen."
-            return
-        }
-        selectedDisplay = display
-        // Clear the chooser before starting so its dismissal cannot cancel startup.
-        isChoosingDisplay = false
-        beginRecording(display: display)
-    }
-
-    func cancelDisplaySelection() {
-        guard isChoosingDisplay else { return }
-        isChoosingDisplay = false
-        overlay.hideCamera()
-        showStudio()
     }
 
     private func beginRecording(display: CaptureDisplay) {
@@ -400,7 +375,6 @@ final class AppModel: ObservableObject {
             engine.setCameraEnabled(false)
             camera.stop()
         }
-        if isChoosingDisplay { cancelDisplaySelection(); return }
         if engine.state == .stopping { return }
         let pendingStart = startTask
         pendingStart?.cancel()
@@ -436,7 +410,6 @@ final class AppModel: ObservableObject {
         startTask?.cancel()
         cancelCameraEnable()
         engine.setCameraEnabled(false)
-        isChoosingDisplay = false
         countdown = nil
         countdownOverlay.close()
         camera.stop()

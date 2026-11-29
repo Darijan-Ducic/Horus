@@ -9,12 +9,14 @@ final class DisplaySelectionTests: XCTestCase {
                                           name: "External Display")
     private let upper = CaptureDisplay(id: 77, frame: CGRect(x: 0, y: 900, width: 1920, height: 1080),
                                        name: "Upper Display")
+    private let fourth = CaptureDisplay(id: 99, frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080),
+                                        name: "Fourth Display")
 
     func testOnlyConnectedScreenIsAutomaticallySelectedAndCanBeLocked() {
         var selection = ScreenSelection()
         selection.refresh([external])
 
-        XCTAssertFalse(selection.requiresChoice)
+        XCTAssertEqual(selection.displayOptions.count, 1)
         XCTAssertEqual(selection.selectedID, external.id)
         XCTAssertEqual(selection.selectedDisplay, external)
         XCTAssertFalse(selection.isLocked)
@@ -26,21 +28,57 @@ final class DisplaySelectionTests: XCTestCase {
         XCTAssertEqual(selection.lockSelection(), external)
     }
 
-    func testMultipleScreensRequireExplicitChoiceBeforeTargetCanBeLocked() {
+    func testFirstScreenIsDefaultForTwoOrThreeConnectedDisplays() {
+        for displays in [[builtIn, external], [builtIn, external, upper]] {
+            var selection = ScreenSelection()
+            selection.refresh(displays)
+
+            XCTAssertEqual(selection.selectedID, builtIn.id)
+            XCTAssertEqual(selection.selectedDisplay, builtIn)
+            XCTAssertEqual(selection.selectedDisplayOption?.shortTitle, "Screen 1")
+            XCTAssertFalse(selection.isLocked)
+            XCTAssertEqual(selection.lockSelection(), builtIn)
+        }
+    }
+
+    func testOptionsUseOSOrderRealNamesAndAtMostThreeTargets() {
         var selection = ScreenSelection()
-        selection.refresh([builtIn, external])
+        selection.refresh([external, builtIn, upper, fourth])
 
-        XCTAssertTrue(selection.requiresChoice)
-        XCTAssertNil(selection.selectedID)
-        XCTAssertNil(selection.selectedDisplay)
-        XCTAssertNil(selection.lockSelection())
-        XCTAssertFalse(selection.isLocked)
+        XCTAssertEqual(selection.availableDisplays, [external, builtIn, upper, fourth])
+        XCTAssertEqual(selection.displayOptions.map(\.id), [external.id, builtIn.id, upper.id])
+        XCTAssertEqual(selection.displayOptions.map(\.number), [1, 2, 3])
+        XCTAssertEqual(selection.displayOptions.map(\.shortTitle), ["Screen 1", "Screen 2", "Screen 3"])
+        XCTAssertEqual(selection.displayOptions.map(\.title), [
+            "Screen 1 · External Display", "Screen 2 · Built-in Display", "Screen 3 · Upper Display",
+        ])
+        XCTAssertFalse(selection.choose(id: fourth.id))
         XCTAssertFalse(selection.choose(id: 999))
-        XCTAssertNil(selection.lockSelection())
+        XCTAssertEqual(selection.selectedID, external.id)
+    }
 
+    func testOptionNamesTrimWhitespaceAndUseFallbackForEmptyNames() {
+        let names = ["  Studio Display \n", " \n\t", ""]
+        var selection = ScreenSelection()
+        selection.refresh(names.enumerated().map { index, name in
+            CaptureDisplay(id: CGDirectDisplayID(index + 1), frame: builtIn.frame, name: name)
+        })
+
+        XCTAssertEqual(selection.displayOptions.map(\.title), [
+            "Screen 1 · Studio Display", "Screen 2 · Display", "Screen 3 · Display",
+        ])
+    }
+
+    func testRecordLocksUsersSecondScreenChoiceWithoutChangingIt() {
+        var selection = ScreenSelection()
+        selection.refresh([builtIn, external, upper])
         XCTAssertTrue(selection.choose(id: external.id))
-        XCTAssertEqual(selection.selectedDisplay, external)
+
+        // Record refreshes the inventory before locking the current menu choice.
+        selection.refresh([builtIn, external, upper])
+        XCTAssertEqual(selection.selectedDisplayOption?.shortTitle, "Screen 2")
         XCTAssertEqual(selection.lockSelection(), external)
+        XCTAssertEqual(selection.selectedID, external.id)
         XCTAssertEqual(selection.lockedDisplay?.frame.minX, -1920)
     }
 
@@ -59,24 +97,53 @@ final class DisplaySelectionTests: XCTestCase {
         XCTAssertEqual(selection.lockSelection(), external)
     }
 
-    func testRemovedChoiceCannotConfirmOrSilentlyFallBackToTheRemainingScreen() {
+    func testIdleChoiceFallsBackToFirstConnectedScreenWhenRemoved() {
         var selection = ScreenSelection()
         selection.refresh([builtIn, external])
         XCTAssertTrue(selection.choose(id: external.id))
 
         selection.refresh([builtIn])
-        XCTAssertNil(selection.selectedDisplay)
-        XCTAssertNil(selection.lockSelection())
+        XCTAssertEqual(selection.selectedDisplay, builtIn)
+        XCTAssertEqual(selection.selectedDisplayOption?.shortTitle, "Screen 1")
         XCTAssertFalse(selection.isLocked)
         XCTAssertFalse(selection.choose(id: external.id))
 
-        // Repeated screen notifications must not turn an invalidated choice into a different target.
         selection.refresh([builtIn])
-        XCTAssertNil(selection.selectedDisplay)
-        XCTAssertNil(selection.lockSelection())
-
-        XCTAssertTrue(selection.choose(id: builtIn.id))
         XCTAssertEqual(selection.lockSelection(), builtIn)
+    }
+
+    func testIdleChoiceOutsideFirstThreeFallsBackToFirstEligibleDisplay() {
+        var selection = ScreenSelection()
+        selection.refresh([builtIn, external, upper, fourth])
+        XCTAssertTrue(selection.choose(id: upper.id))
+
+        selection.refresh([fourth, builtIn, external, upper])
+        XCTAssertEqual(selection.availableDisplays.count, 4)
+        XCTAssertEqual(selection.selectedDisplay, fourth)
+        XCTAssertEqual(selection.selectedDisplayOption?.shortTitle, "Screen 1")
+        XCTAssertFalse(selection.choose(id: upper.id))
+    }
+
+    func testLockedChoicesAndNumberingSurviveNewFourthDisplayAndReordering() {
+        var selection = ScreenSelection()
+        selection.refresh([builtIn, external, upper])
+        XCTAssertTrue(selection.choose(id: upper.id))
+        XCTAssertEqual(selection.lockSelection(), upper)
+        let lockedOptions = selection.displayOptions
+
+        // The target becomes the fourth live item but is still physically available.
+        selection.refresh([fourth, external, builtIn, upper])
+        XCTAssertEqual(selection.availableDisplays.map(\.id), [fourth.id, external.id, builtIn.id, upper.id])
+        XCTAssertTrue(selection.lockedTargetIsValid)
+        XCTAssertEqual(selection.displayOptions, lockedOptions)
+        XCTAssertEqual(selection.selectedDisplayOption?.title, "Screen 3 · Upper Display")
+        XCTAssertEqual(selection.selectedDisplay, upper)
+        XCTAssertEqual(selection.lockSelection(), upper)
+        XCTAssertFalse(selection.choose(id: fourth.id))
+
+        selection.unlock()
+        XCTAssertEqual(selection.displayOptions.map(\.id), [fourth.id, external.id, builtIn.id])
+        XCTAssertEqual(selection.selectedDisplay, fourth)
     }
 
     func testLockRejectsTargetChangesUntilExplicitlyUnlocked() {
@@ -109,8 +176,12 @@ final class DisplaySelectionTests: XCTestCase {
         XCTAssertFalse(selection.lockedTargetIsValid)
         XCTAssertEqual(selection.lockedDisplay, external)
         XCTAssertEqual(selection.selectedDisplay, external)
+        XCTAssertEqual(selection.selectedDisplayOption?.title, "Screen 2 · External Display")
         XCTAssertNil(selection.lockSelection())
         XCTAssertFalse(selection.choose(id: builtIn.id))
+
+        selection.unlock()
+        XCTAssertEqual(selection.selectedDisplay, builtIn)
     }
 
     func testChangingLockedScreenFrameInvalidatesCaptureUntilANewTargetIsExplicitlyLocked() {
@@ -146,10 +217,12 @@ final class DisplaySelectionTests: XCTestCase {
         XCTAssertTrue(selection.lockedTargetIsValid)
         XCTAssertEqual(selection.lockSelection(), external)
         XCTAssertEqual(selection.selectedDisplay, external)
+        XCTAssertEqual(selection.selectedDisplayOption?.title, "Screen 2 · External Display")
 
         selection.unlock()
         XCTAssertEqual(selection.selectedID, external.id)
         XCTAssertEqual(selection.selectedDisplay, renamedExternal)
+        XCTAssertEqual(selection.selectedDisplayOption?.title, "Screen 1 · Renamed Display")
     }
 
     func testPixelModeOrBackingScaleChangeInvalidatesLockedTargetEvenIfItsFrameIsUnchanged() {
@@ -182,6 +255,7 @@ final class DisplaySelectionTests: XCTestCase {
     func testNoConnectedScreensBlocksCaptureUntilAScreenBecomesAvailable() {
         var selection = ScreenSelection()
         selection.refresh([])
+        XCTAssertTrue(selection.displayOptions.isEmpty)
         XCTAssertNil(selection.selectedDisplay)
         XCTAssertNil(selection.lockSelection())
         XCTAssertFalse(selection.choose(id: external.id))
@@ -190,5 +264,20 @@ final class DisplaySelectionTests: XCTestCase {
         selection.refresh([external])
         XCTAssertEqual(selection.selectedDisplay, external)
         XCTAssertEqual(selection.lockSelection(), external)
+    }
+
+    func testIdleSelectionClearsWhenAllScreensDisconnectAndDefaultsOnReconnect() {
+        var selection = ScreenSelection()
+        selection.refresh([builtIn, external])
+        XCTAssertTrue(selection.choose(id: external.id))
+
+        selection.refresh([])
+        XCTAssertNil(selection.selectedID)
+        XCTAssertNil(selection.selectedDisplayOption)
+        XCTAssertNil(selection.lockSelection())
+
+        selection.refresh([upper, builtIn])
+        XCTAssertEqual(selection.selectedDisplay, upper)
+        XCTAssertEqual(selection.selectedDisplayOption?.shortTitle, "Screen 1")
     }
 }

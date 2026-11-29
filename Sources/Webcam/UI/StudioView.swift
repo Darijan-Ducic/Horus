@@ -46,14 +46,22 @@ struct StudioView: View {
             .toggleStyle(PencilSwitchStyle())
             .frame(width: 220)
             .frame(maxWidth: .infinity)
+            if model.availableDisplays.count > 1 {
+                RecordingScreenMenu(
+                    options: model.recordingDisplayOptions,
+                    selectedID: model.selectedDisplay?.id,
+                    isEnabled: model.canSelectDisplay,
+                    onSelect: { model.selectRecordingDisplay(id: $0) }
+                )
+            }
             Button { model.toggleRecording() } label: {
                 HStack(spacing: 8) {
                     if engine.state == .stopping { ProgressView().controlSize(.small).colorScheme(.dark) }
                     else {
-                        Image(systemName: model.preparing || model.isChoosingDisplay ? "xmark" : model.isBusy ? "stop.fill" : "record.circle")
+                        Image(systemName: model.preparing ? "xmark" : model.isBusy ? "stop.fill" : "record.circle")
                             .font(.system(size: 16))
                     }
-                    Text(engine.state == .stopping ? "Saving…" : model.preparing || model.isChoosingDisplay ? "Cancel" : model.isBusy ? "Stop" : "Record")
+                    Text(engine.state == .stopping ? "Saving…" : model.preparing ? "Cancel" : model.isBusy ? "Stop" : "Record")
                         .font(.system(size: 14, weight: .semibold))
                 }
                 .frame(maxWidth: .infinity).frame(height: 44)
@@ -82,12 +90,6 @@ struct StudioView: View {
         .environment(\.locale, Locale(identifier: "en"))
         .onAppear { model.reopenStudio = { openWindow(id: "studio") } }
         .task(id: model.isBusy) { await model.startCameraPreviewIfNeeded() }
-        .sheet(isPresented: Binding(
-            get: { model.isChoosingDisplay },
-            set: { if !$0 { model.cancelDisplaySelection() } }
-        )) {
-            ScreenPickerView(model: model, camera: camera)
-        }
         .alert("Horus", isPresented: Binding(
             get: { model.errorMessage != nil || engine.errorMessage != nil || camera.errorMessage != nil },
             set: { if !$0 { clearErrors() } }
