@@ -31,7 +31,7 @@ The selected certificate uses its normal signing requirements. Use the same stab
 ## Use
 
 1. **Camera**, **Microphone** and **Mac Audio** start **On**. The camera opens a live preview inside the studio; grant access if prompted. The desktop camera appears only once recording begins.
-2. With multiple connected screens, **Record** opens **Choose a screen**. Select a screen using its name or physical layout, position the camera in its preview, then confirm **Record**. A single screen is selected automatically.
+2. With multiple connected screens, **Record** opens **Choose a screen**. Select a screen using its name or physical layout, then confirm **Record**. A single screen is selected automatically.
 3. **Microphone** switches your voice on or off. **Mac Audio** switches computer sound on or off. Turn **Camera** off to record only the screen and selected audio, with no camera circle. Each switch shows **On/Off** and moves its thumb between contrasting states.
 4. Press **Record**. After camera and permission preparation, a large **1 → 2 → 3 → START** appears in the center of your display. Each number stays for one second, followed by a half-second START; recording begins after the overlay disappears. You can arrange other apps while it counts. **Cancel** stops startup; the floating **Stop** button or menu bar finishes a recording.
 5. Open the completed MP4 from the app or Downloads.
@@ -74,6 +74,8 @@ Horus **1.7.2 (17)** introduced the camera switch and movable fixed-size studio.
 
 Horus **1.7.3 (18)** reordered the controls to **Camera → Microphone → Mac Audio**. The release build and strict signature validation passed; native accessibility and screenshot inspection confirmed the installed row order.
 
-Horus **1.8.0 (19)** is installed as the only active copy. Record now shows **1 → 2 → 3 → START** before capture, with a full visible interval for every phase even after a delayed wake. All **90 tests** passed, including saved H.264/AAC verification of all eight source combinations. A real 217.6-second recording confirmed independent microphone/system audio, exact silence with both audio switches Off, and Camera On/Off in saved video. Microphone follows the macOS default input, which was **AirPods Max** at the post-test device inspection. See [switch and start verification](docs/verification/2026-11-28-switches-and-start.md).
+Horus **1.8.0 (19)** added the visible start sequence. Record now shows **1 → 2 → 3 → START** before capture, with a full visible interval for every phase even after a delayed wake. All **90 tests** passed, including saved H.264/AAC verification of all eight source combinations. A real 217.6-second recording confirmed independent microphone/system audio, exact silence with both audio switches Off, and Camera On/Off in saved video. Microphone follows the macOS default input, which was **AirPods Max** at the post-test device inspection. See [switch and start verification](docs/verification/2026-11-28-switches-and-start.md).
+
+Horus **1.8.1 (20)** is installed as the only active copy. The screen chooser now contains only the monitor arrangement, display list and Cancel/Record buttons. The duplicate lower preview is removed; camera placement remains available in the main studio and during recording. A native two-monitor fixture render verified the compact 420 × 351-point layout, and the signed release build and installed signature checks passed.
 
 Technical reference: [Apple’s ScreenCaptureKit sample](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos).

@@ -27,15 +27,6 @@ struct ScreenPickerView: View {
             }
             .frame(height: min(144, CGFloat(model.availableDisplays.count) * 44))
 
-            if let display = model.selectedDisplay {
-                Text(model.cameraEnabled ? "Camera position" : "Screen preview")
-                    .font(.system(size: 12))
-                CameraPlacementView(model: model, camera: camera)
-                    .aspectRatio(display.frame.width / max(1, display.frame.height), contentMode: .fit)
-                    .frame(height: min(200, 376 * display.frame.height / max(1, display.frame.width)))
-                    .frame(maxWidth: .infinity)
-            }
-
             HStack(spacing: 10) {
                 Button { model.cancelDisplaySelection() } label: {
                     Text("Cancel")
