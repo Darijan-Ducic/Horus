@@ -321,6 +321,8 @@ final class AppModel: ObservableObject {
         overlay.hideCamera()
         overlay.moveCamera(to: cameraPlacement)
         preparing = true
+        // Hide before scheduling permission prompts or the first countdown phase.
+        StudioWindowPolicy.hideStudio(in: NSApp.windows)
         startTask = Task { [weak self] in
             guard let self else { return }
             var recordingStarted = false
@@ -385,7 +387,6 @@ final class AppModel: ObservableObject {
                 self.updateRecordedPlacement()
                 self.overlay.showCamera()
                 self.overlay.showRecordingControls()
-                NSApp.windows.first(where: { $0.identifier?.rawValue == "studio" || $0.title == "Horus" })?.miniaturize(nil)
             } catch {
                 self.overlay.hideCamera()
                 self.overlay.hideRecordingControls()
@@ -424,7 +425,7 @@ final class AppModel: ObservableObject {
     func showStudio() {
         reopenStudio?()
         NSApp.activate(ignoringOtherApps: true)
-        if let window = NSApp.windows.first(where: { $0.title == "Horus" }) {
+        if let window = StudioWindowPolicy.studioWindow(in: NSApp.windows) {
             window.deminiaturize(nil)
             window.makeKeyAndOrderFront(nil)
         }

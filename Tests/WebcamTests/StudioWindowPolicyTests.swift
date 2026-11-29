@@ -4,6 +4,60 @@ import XCTest
 
 @MainActor
 final class StudioWindowPolicyTests: XCTestCase {
+    func testStudioLookupPrefersIdentifierAndFallsBackToTitle() {
+        let identified = makeWindow()
+        let titled = makeWindow()
+        let unrelated = makeWindow()
+        defer { identified.close(); titled.close(); unrelated.close() }
+        identified.identifier = NSUserInterfaceItemIdentifier("studio")
+        identified.title = "Studio fixture"
+        titled.title = "Horus"
+        unrelated.title = "Recording controls"
+
+        XCTAssertTrue(StudioWindowPolicy.studioWindow(in: [titled, unrelated, identified]) === identified)
+        XCTAssertTrue(StudioWindowPolicy.studioWindow(in: [unrelated, titled]) === titled)
+        XCTAssertNil(StudioWindowPolicy.studioWindow(in: [unrelated]))
+        XCTAssertNil(StudioWindowPolicy.studioWindow(in: []))
+    }
+
+    func testHidingStudioPreservesWindowAndLeavesOtherWindowsVisible() {
+        let studio = makeWindow()
+        let other = makeWindow()
+        defer { studio.close(); other.close() }
+        studio.identifier = NSUserInterfaceItemIdentifier("studio")
+        other.title = "Recording controls"
+        for window in [studio, other] {
+            window.setFrameOrigin(CGPoint(x: -10_000, y: -10_000))
+            window.orderFront(nil)
+        }
+        let delegate = WindowDelegate()
+        studio.delegate = delegate
+        StudioWindowPolicy.apply(to: studio)
+        let frame = studio.frame
+        let content = studio.contentView
+        let style = studio.styleMask
+        XCTAssertTrue(studio.isVisible)
+        XCTAssertTrue(other.isVisible)
+
+        StudioWindowPolicy.hideStudio(in: [other, studio])
+        StudioWindowPolicy.hideStudio(in: [other, studio])
+        StudioWindowPolicy.hideStudio(in: [])
+
+        XCTAssertFalse(studio.isVisible)
+        XCTAssertFalse(studio.isMiniaturized)
+        XCTAssertTrue(other.isVisible)
+        XCTAssertEqual(studio.frame, frame)
+        XCTAssertEqual(studio.styleMask, style)
+        XCTAssertTrue(studio.contentView === content)
+        XCTAssertTrue(studio.delegate === delegate)
+        assertFixedSizeAndMovable(studio)
+
+        studio.makeKeyAndOrderFront(nil)
+        XCTAssertTrue(studio.isVisible)
+        XCTAssertEqual(studio.frame, frame)
+        XCTAssertTrue(studio.contentView === content)
+    }
+
     func testPolicyAllowsMovementWhileLockingResizeZoomAndFullScreenWithoutChangingWindowGeometry() {
         let window = makeWindow()
         defer { window.close() }

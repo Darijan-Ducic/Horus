@@ -5,6 +5,16 @@ import SwiftUI
 enum StudioWindowPolicy {
     static let contentSize = NSSize(width: 380, height: 405)
 
+    static func studioWindow(in windows: [NSWindow]) -> NSWindow? {
+        windows.first { $0.identifier?.rawValue == "studio" }
+            ?? windows.first { $0.title == "Horus" }
+    }
+
+    static func hideStudio(in windows: [NSWindow]) {
+        // Preserve the scene and its settings without waiting for a Dock animation.
+        studioWindow(in: windows)?.orderOut(nil)
+    }
+
     /// SwiftUI owns the content size; this policy only limits window interactions.
     static func apply(to window: NSWindow) {
         window.isMovable = true
