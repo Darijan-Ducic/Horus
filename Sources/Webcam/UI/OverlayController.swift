@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import QuartzCore
 import SwiftUI
 
 @MainActor
@@ -28,21 +30,27 @@ final class OverlayController: NSObject, NSWindowDelegate {
             let panel = makePanel()
             panel.title = "Camera"
             panel.delegate = self
-            let content = CameraDragView(rootView: FloatingCameraView(camera: model.camera))
+            let content = CameraDragView(frame: .zero)
             content.movementBounds = { [weak model = self.model] in model?.selectedDisplay?.frame }
             content.canMove = { [weak model = self.model] in model?.canMoveCamera == true }
             panel.contentView = content
             cameraPanel = panel
         }
+        let content = cameraPanel?.contentView as? CameraDragView
+        content?.configure(session: model.camera.session, effectState: model.engine.cameraEffect)
         moveCamera(to: model.cameraPlacement)
         cameraPanel?.orderFrontRegardless()
-        if let frame = cameraPanel?.frame { model.cameraPanelDidMove(frame) }
+        content?.updateEffectsVisibility()
+        if let frame = cameraPanel?.frame {
+            model.cameraPanelDidMove(AudioReactiveRingGeometry.faceFrame(for: frame))
+        }
     }
 
     func moveCamera(to anchor: CGPoint) {
         guard let panel = cameraPanel, let display = model.selectedDisplay else { return }
         isConstraining = true
-        panel.setFrame(OverlayGeometry.frame(size: model.cameraPanelSize, anchor: anchor, within: display.frame), display: true)
+        let faceFrame = OverlayGeometry.frame(size: model.cameraPanelSize, anchor: anchor, within: display.frame)
+        panel.setFrame(AudioReactiveRingGeometry.outerFrame(for: faceFrame), display: true)
         isConstraining = false
         panel.invalidateShadow()
     }
@@ -54,13 +62,13 @@ final class OverlayController: NSObject, NSWindowDelegate {
             moveCamera(to: model.cameraPlacement)
             return
         }
-        let clamped = OverlayGeometry.clampedFrame(panel.frame, within: display.frame, inset: 24)
+        let clamped = CameraDragView.clampedPanelFrame(panel.frame, within: display.frame)
         if clamped != panel.frame {
             isConstraining = true
             panel.setFrame(clamped, display: true)
             isConstraining = false
         }
-        model.cameraPanelDidMove(panel.frame)
+        model.cameraPanelDidMove(AudioReactiveRingGeometry.faceFrame(for: panel.frame))
     }
 
     func showRecordingControls() {
@@ -77,9 +85,18 @@ final class OverlayController: NSObject, NSWindowDelegate {
         controlsPanel?.orderFrontRegardless()
     }
 
-    func hideCamera() { cameraPanel?.orderOut(nil) }
+    func hideCamera() {
+        (cameraPanel?.contentView as? CameraDragView)?.suspend()
+        cameraPanel?.orderOut(nil)
+    }
     func hideRecordingControls() { controlsPanel?.orderOut(nil) }
-    func close() { cameraPanel?.close(); controlsPanel?.close(); cameraPanel = nil; controlsPanel = nil }
+    func close() {
+        (cameraPanel?.contentView as? CameraDragView)?.dismantle()
+        cameraPanel?.close()
+        controlsPanel?.close()
+        cameraPanel = nil
+        controlsPanel = nil
+    }
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -95,17 +112,52 @@ final class OverlayController: NSObject, NSWindowDelegate {
 }
 
 /// Own the mouse event even when the camera's embedded NSView is the deepest view.
-private final class CameraDragView<Content: View>: NSHostingView<Content> {
+final class CameraDragView: NSView {
     var movementBounds: (() -> CGRect?)?
     var canMove: (() -> Bool)?
+    let cameraView = FloatingCameraView(frame: .zero)
     private var dragOrigin: CGPoint?
     private var initialFrame: CGRect?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        cameraView.frame = bounds
+        cameraView.autoresizingMask = [.width, .height]
+        addSubview(cameraView)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("Camera. Drag to move.")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    var faceFrame: CGRect { AudioReactiveRingGeometry.faceFrame(for: bounds) }
+
+    override func layout() {
+        super.layout()
+        cameraView.frame = bounds
+    }
+
+    func configure(session: AVCaptureSession, effectState: CameraEffectState) {
+        cameraView.configure(session: session, effectState: effectState)
+    }
+
+    func updateEffectsVisibility() { cameraView.updateEffectsVisibility() }
+    func suspend() { cameraView.suspend() }
+    func dismantle() { cameraView.dismantle() }
+
+    static func clampedPanelFrame(_ panelFrame: CGRect, within displayFrame: CGRect) -> CGRect {
+        let face = AudioReactiveRingGeometry.faceFrame(for: panelFrame)
+        return AudioReactiveRingGeometry.outerFrame(for:
+            OverlayGeometry.clampedFrame(face, within: displayFrame, inset: 24))
+    }
 
     override var mouseDownCanMoveWindow: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
-        let radius = min(bounds.width, bounds.height) / 2
-        guard radius > 0, hypot(local.x - bounds.midX, local.y - bounds.midY) <= radius else { return nil }
+        let face = faceFrame
+        let radius = min(face.width, face.height) / 2
+        guard radius > 0, hypot(local.x - face.midX, local.y - face.midY) <= radius else { return nil }
         return self
     }
     override func mouseDown(with event: NSEvent) {
@@ -119,22 +171,113 @@ private final class CameraDragView<Content: View>: NSHostingView<Content> {
         let pointer = NSEvent.mouseLocation
         let proposed = initialFrame.offsetBy(dx: pointer.x - dragOrigin.x, dy: pointer.y - dragOrigin.y)
         // Clamp before setting the frame so no intermediate drag frame enters another screen.
-        window.setFrame(OverlayGeometry.clampedFrame(proposed, within: bounds, inset: 24), display: true)
+        window.setFrame(Self.clampedPanelFrame(proposed, within: bounds), display: true)
     }
     override func mouseUp(with event: NSEvent) {
         dragOrigin = nil
         initialFrame = nil
     }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    override func resetCursorRects() { addCursorRect(faceFrame, cursor: .openHand) }
+    override func accessibilityFrame() -> NSRect {
+        guard let window else { return .zero }
+        return window.convertToScreen(convert(faceFrame, to: nil))
+    }
 }
 
-private struct FloatingCameraView: View {
-    @ObservedObject var camera: CameraService
-    var body: some View {
-        CameraPreview(session: camera.session)
-            .clipShape(Circle())
-            .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 2))
-            .accessibilityLabel("Camera. Drag to move.")
+/// Keeps the ring outside the circular camera mask in a transparent native panel.
+final class FloatingCameraView: NSView {
+    let contentLayer = CALayer()
+    let contentMask = CAShapeLayer()
+    let previewLayer = AVCaptureVideoPreviewLayer()
+    let ringLayer = AudioReactiveRingLayer()
+    private let borderLayer = CAShapeLayer()
+    private lazy var ringAnimator = CameraRingAnimator(view: self, ringLayer: ringLayer)
+
+    override var isOpaque: Bool { false }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        layer?.addSublayer(ringLayer)
+        layer?.addSublayer(contentLayer)
+        contentLayer.mask = contentMask
+        contentMask.fillColor = NSColor.black.cgColor
+        contentLayer.addSublayer(previewLayer)
+        previewLayer.videoGravity = .resizeAspectFill
+        layer?.addSublayer(borderLayer)
+        borderLayer.fillColor = nil
+        borderLayer.strokeColor = NSColor.white.withAlphaComponent(0.8).cgColor
+        borderLayer.lineWidth = 2
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(session: AVCaptureSession, effectState: CameraEffectState) {
+        if previewLayer.session !== session { previewLayer.session = session }
+        ringAnimator.configure(effectState: effectState, enabled: true)
+        updateGeometry()
+    }
+
+    func updateEffectsVisibility() { ringAnimator.updateVisibility() }
+
+    func suspend() {
+        ringAnimator.configure(effectState: nil, enabled: false)
+        previewLayer.session = nil
+    }
+
+    func dismantle() {
+        ringAnimator.dismantle()
+        previewLayer.session = nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        ringAnimator.windowDidChange()
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        ringAnimator.updateVisibility()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        ringAnimator.updateVisibility()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateGeometry()
+    }
+
+    override func layout() {
+        super.layout()
+        updateGeometry()
+    }
+
+    private func updateGeometry() {
+        let face = AudioReactiveRingGeometry.faceFrame(for: bounds)
+        let local = CGRect(origin: .zero, size: face.size)
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        contentLayer.frame = face
+        contentMask.frame = local
+        contentMask.path = CGPath(ellipseIn: local, transform: nil)
+        previewLayer.frame = local
+        borderLayer.frame = face
+        borderLayer.path = CGPath(ellipseIn: local.insetBy(dx: 1, dy: 1), transform: nil)
+        for drawingLayer in [contentLayer, contentMask, previewLayer, borderLayer] {
+            drawingLayer.contentsScale = scale
+        }
+        ringLayer.configure(around: face, contentsScale: scale)
+        if let connection = previewLayer.connection, connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = true
+        }
+        CATransaction.commit()
     }
 }
 

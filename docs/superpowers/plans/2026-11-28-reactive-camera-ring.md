@@ -8,6 +8,8 @@
 - [x] Add read-only PCM measurement, sanitized effect-frame transport and deterministic attack/release/stale/mute model with tests.
 - [x] Add shared bounded geometry, inverse face/panel conversions and vector preview artifacts; integrate persistent native ring layers without full-canvas redraws.
 - [x] Wire RecordingEngine microphone-only measurement, immutable frame publication, camera gating and reset paths. Composite a reusable camera-sized ring image into saved video. Default opt-out preserves standalone legacy tests; production explicitly passes the effect state.
-- [ ] Verify synthetic saved-video voice/Mic Off/Mac Audio/Camera Off behavior, native dragging/clamping/lifecycle, Retina performance and the full regression suite. Request independent code review and fix findings.
-- [ ] Build/sign/install 1.11.0 (23) with the stable identity and single active copy; inspect only an idle installed app and restore source settings. Keep all checks local and never play test tones.
-- [ ] Document final evidence and commit verified changes locally. No Git remote is configured.
+- [x] Verify synthetic saved-video voice/Mic Off/Mac Audio/Camera Off behavior, native dragging/clamping/lifecycle, Retina performance and the full regression suite. Request independent code review and fix findings.
+- [x] Build/sign/install 1.11.0 (23) with the stable identity and single active copy; inspect only an idle installed app and restore source settings. Keep all checks local and never play test tones.
+- [x] Document final evidence and commit verified changes locally. No Git remote is configured.
+
+Evidence: [148 passing tests, recorded-pixel checks and installed release](../../verification/2026-11-28-reactive-camera-ring.md).

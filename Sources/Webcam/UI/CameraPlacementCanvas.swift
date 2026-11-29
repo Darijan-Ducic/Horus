@@ -15,13 +15,14 @@ struct CameraPlacementCanvas: NSViewRepresentable {
     let canMove: Bool
     let onMove: (CGPoint) -> Void
     let onActivate: () -> Void
+    var effectState: CameraEffectState? = nil
 
     func makeNSView(context: Context) -> CanvasView { CanvasView(frame: .zero) }
 
     func updateNSView(_ view: CanvasView, context: Context) {
         view.configure(session: session, cameraState: cameraState, displayFrame: displayFrame,
                        panelSize: panelSize, anchor: anchor, canMove: canMove,
-                       onMove: onMove, onActivate: onActivate)
+                       onMove: onMove, onActivate: onActivate, effectState: effectState)
     }
 
     static func dismantleNSView(_ view: CanvasView, coordinator: ()) { view.dismantle() }
@@ -31,6 +32,7 @@ struct CameraPlacementCanvas: NSViewRepresentable {
         let contentLayer = CALayer()
         let contentMask = CAShapeLayer()
         let bubbleBorder = CAShapeLayer()
+        let ringLayer = AudioReactiveRingLayer()
         let previewLayer = AVCaptureVideoPreviewLayer()
         private let placeholderLayer = PencilPlaceholderLayer()
         private let screenBorder = CAShapeLayer()
@@ -46,6 +48,7 @@ struct CameraPlacementCanvas: NSViewRepresentable {
         private var onActivate: (() -> Void)?
         private var lastLayoutSize = CGSize.zero
         private var drag: Drag?
+        private lazy var ringAnimator = CameraRingAnimator(view: self, ringLayer: ringLayer)
 
         private struct Drag {
             let pointer: CGPoint
@@ -64,6 +67,7 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             wantsLayer = true
             layer?.backgroundColor = NSColor.white.cgColor
             layer?.masksToBounds = true
+            layer?.addSublayer(ringLayer)
             layer?.addSublayer(bubbleLayer)
             bubbleLayer.shadowColor = NSColor.black.cgColor
             bubbleLayer.shadowOpacity = 0.14
@@ -109,7 +113,8 @@ struct CameraPlacementCanvas: NSViewRepresentable {
 
         func configure(session: AVCaptureSession, cameraState: CameraState, displayFrame: CGRect,
                        panelSize: CGSize, anchor: CGPoint, canMove: Bool,
-                       onMove: @escaping (CGPoint) -> Void, onActivate: @escaping () -> Void) {
+                       onMove: @escaping (CGPoint) -> Void, onActivate: @escaping () -> Void,
+                       effectState: CameraEffectState? = nil) {
             if !canMove || cameraState == .disabled || self.displayFrame != displayFrame || self.panelSize != panelSize {
                 drag?.cancelled = true
             }
@@ -121,6 +126,7 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             self.onMove = onMove
             self.onActivate = onActivate
             bubbleLayer.isHidden = cameraState == .disabled
+            ringLayer.isHidden = cameraState == .disabled
             setAccessibilityElement(cameraState != .disabled)
             let activeSession = cameraState == .running ? session : nil
             if previewLayer.session !== activeSession { previewLayer.session = activeSession }
@@ -133,12 +139,14 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             setAccessibilityLabel(cameraState == .disabled ? "Screen preview. Camera off."
                 : cameraState == .running ? "Camera preview. Drag to move." : "Enable camera. Drag to position.")
             updateGeometry()
+            ringAnimator.configure(effectState: effectState, enabled: cameraState == .running)
         }
 
         func dismantle() {
             drag = nil
             spinner.stopAnimation(nil)
             previewLayer.session = nil
+            ringAnimator.dismantle()
             onMove = nil
             onActivate = nil
         }
@@ -158,6 +166,21 @@ struct CameraPlacementCanvas: NSViewRepresentable {
         override func viewDidChangeBackingProperties() {
             super.viewDidChangeBackingProperties()
             updateGeometry()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            ringAnimator.windowDidChange()
+        }
+
+        override func viewDidHide() {
+            super.viewDidHide()
+            ringAnimator.updateVisibility()
+        }
+
+        override func viewDidUnhide() {
+            super.viewDidUnhide()
+            ringAnimator.updateVisibility()
         }
 
         private var previewInset: CGFloat { 24 * bounds.width / max(1, displayFrame.width) }
@@ -183,6 +206,7 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             screenBorder.path = CGPath(rect: CGRect(origin: .zero, size: bounds.size).insetBy(dx: 0.5, dy: 0.5),
                                        transform: nil)
             let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+            ringLayer.configure(around: frame, contentsScale: scale)
             for drawingLayer in [bubbleLayer, contentLayer, contentMask, bubbleBorder,
                                  placeholderLayer, previewLayer, screenBorder] {
                 drawingLayer.contentsScale = scale

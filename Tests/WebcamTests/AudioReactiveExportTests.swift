@@ -1,0 +1,334 @@
+import AVFoundation
+import CoreVideo
+import XCTest
+@testable import Horus
+
+/// Exercises saved H.264 pixels using synthetic PCM, without capturing or playing any audio.
+@MainActor
+final class AudioReactiveExportTests: XCTestCase {
+    private let cameraRect = CGRect(x: 0.35, y: 0.2, width: 0.3, height: 0.4)
+    private let background: [UInt8] = [205, 205, 205, 255]
+    private let cameraColor: [UInt8] = [45, 65, 95, 255]
+    private let quietMarker: [UInt8] = [30, 30, 230, 255]
+    private let voiceMarker: [UInt8] = [30, 230, 30, 255]
+    private let offMarker: [UInt8] = [230, 30, 30, 255]
+
+    func testSavedRingRespondsToMicrophoneAndReturnsToNeutralImmediatelyWhenMuted() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let camera = CameraService()
+        camera.installFrameForTesting(try solidFrame(width: 192, height: 192, color: cameraColor))
+        let state = CameraEffectState()
+        let recorder = try makeRecorder(camera: camera, state: state, in: directory,
+                                        microphone: true, systemAudio: false)
+        // Prepare every screen before the real-time clock starts. Changing a gate must not
+        // leave its old phase marker visible while a new synthetic image is being allocated.
+        let quietScreen = try screenFrame(marker: quietMarker)
+        let voiceScreen = try screenFrame(marker: voiceMarker)
+        let offScreen = try screenFrame(marker: offMarker)
+        recorder.acceptScreenFrame(quietScreen)
+        recorder.begin()
+        do {
+            try await waitForVideoFrames(8, from: recorder)
+            recorder.acceptScreenFrame(voiceScreen)
+            let speakingLevel = try await feedTone(to: recorder, state: state, microphone: true, packets: 24)
+            XCTAssertGreaterThan(speakingLevel, 0.6, "The captured microphone must drive the shared effect frame")
+
+            recorder.setAudioEnabled(microphone: false, systemAudio: false)
+            XCTAssertEqual(state.snapshot().level, 0, "Mute must clear the desktop snapshot immediately")
+            recorder.acceptScreenFrame(offScreen)
+            // Queued or newly supplied microphone buffers must stay neutral while the gate is Off.
+            let mutedLevel = try await feedTone(to: recorder, state: state, microphone: true, packets: 14)
+            XCTAssertEqual(mutedLevel, 0)
+            recorder.pause()
+            let frames = try await decodedFrames(recorder.finish().get())
+            let quiet = frames.filter { hasMarker($0, quietMarker) }
+            let voice = frames.filter { hasMarker($0, voiceMarker) }
+            let muted = frames.filter { hasMarker($0, offMarker) }
+            XCTAssertGreaterThanOrEqual(quiet.count, 3)
+            XCTAssertGreaterThanOrEqual(voice.count, 7)
+            XCTAssertGreaterThanOrEqual(muted.count, 5)
+            let quietDensity = try meanBlackDensity(Array(quiet.suffix(3)))
+            // A synchronous mute can precede the queued phase marker by one video tick.
+            let voiceDensities = try voice.dropLast(2).suffix(5).map(annulusBlackDensity)
+            let mutedDensity = try meanBlackDensity(Array(muted.suffix(5)))
+            XCTAssertGreaterThan(try XCTUnwrap(voiceDensities.min()), quietDensity + 0.04,
+                                 "Every settled voice frame must contain a visibly larger black crown")
+            XCTAssertLessThanOrEqual(mutedDensity, quietDensity + 0.015,
+                                     "Saved frames must return to the neutral outline after Microphone Off")
+            XCTAssertFalse(camera.isRunning)
+            XCTAssertNotNil(camera.latestPixelBuffer())
+        } catch {
+            await recorder.cancel()
+            throw error
+        }
+    }
+
+    func testSystemAudioToneDoesNotAnimateTheSavedVoiceRing() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let camera = CameraService()
+        camera.installFrameForTesting(try solidFrame(width: 192, height: 192, color: cameraColor))
+        let state = CameraEffectState()
+        let recorder = try makeRecorder(camera: camera, state: state, in: directory,
+                                        microphone: true, systemAudio: true)
+        let quietScreen = try screenFrame(marker: quietMarker)
+        let systemScreen = try screenFrame(marker: voiceMarker)
+        recorder.acceptScreenFrame(quietScreen)
+        recorder.begin()
+        do {
+            try await waitForVideoFrames(8, from: recorder)
+            recorder.acceptScreenFrame(systemScreen)
+            // Keep Microphone enabled and supply silence, so its gate cannot hide an accidental
+            // attempt to meter the system route. The only audible PCM here is the system tone.
+            let systemLevel = try await feedTone(to: recorder, state: state, microphone: false,
+                                                 packets: 20, supplySilentMicrophone: true)
+            XCTAssertEqual(systemLevel, 0, "Mac Audio must never drive the voice-only effect")
+            recorder.pause()
+            let frames = try await decodedFrames(recorder.finish().get())
+            let quiet = frames.filter { hasMarker($0, quietMarker) }
+            let system = frames.filter { hasMarker($0, voiceMarker) }
+            XCTAssertGreaterThanOrEqual(quiet.count, 3)
+            XCTAssertGreaterThanOrEqual(system.count, 5)
+            let quietDensity = try meanBlackDensity(Array(quiet.suffix(3)))
+            for frame in system.suffix(5) {
+                XCTAssertLessThanOrEqual(try annulusBlackDensity(frame), quietDensity + 0.015,
+                                         "A loud system-only tone must leave the saved camera ring neutral")
+            }
+            XCTAssertFalse(camera.isRunning)
+        } catch {
+            await recorder.cancel()
+            throw error
+        }
+    }
+
+    func testCameraOffRemovesCameraAndRingFromSavedFramesEvenWithRetainedFrameAndLoudMicrophone() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let camera = CameraService()
+        camera.installFrameForTesting(try solidFrame(width: 192, height: 192, color: cameraColor))
+        let state = CameraEffectState()
+        let recorder = try makeRecorder(camera: camera, state: state, in: directory,
+                                        microphone: true, systemAudio: false)
+        let voiceScreen = try screenFrame(marker: voiceMarker)
+        let offScreen = try screenFrame(marker: offMarker)
+        recorder.acceptScreenFrame(voiceScreen)
+        recorder.begin()
+        do {
+            try await waitForVideoFrames(3, from: recorder)
+            let speakingLevel = try await feedTone(to: recorder, state: state, microphone: true, packets: 20)
+            XCTAssertGreaterThan(speakingLevel, 0.6)
+            recorder.setCameraEnabled(false)
+            XCTAssertEqual(state.snapshot().level, 0)
+            recorder.acceptScreenFrame(offScreen)
+            let hiddenLevel = try await feedTone(to: recorder, state: state, microphone: true, packets: 14)
+            XCTAssertEqual(hiddenLevel, 0)
+            recorder.pause()
+            let frames = try await decodedFrames(recorder.finish().get())
+            let visible = frames.filter { hasMarker($0, voiceMarker) }
+            let hidden = frames.filter { hasMarker($0, offMarker) }
+            XCTAssertGreaterThanOrEqual(visible.count, 3)
+            XCTAssertGreaterThanOrEqual(hidden.count, 5)
+            XCTAssertGreaterThan(try meanBlackDensity(Array(visible.dropLast(2).suffix(3))), 0.04)
+            for frame in hidden { try assertScreenOnly(frame) }
+            XCTAssertNotNil(camera.latestPixelBuffer(), "Camera Off must gate a still-available camera frame")
+            XCTAssertFalse(camera.isRunning)
+        } catch {
+            await recorder.cancel()
+            throw error
+        }
+    }
+
+    private func makeRecorder(camera: CameraService, state: CameraEffectState, in directory: URL,
+                              microphone: Bool, systemAudio: Bool) throws -> MovieRecorder {
+        try MovieRecorder(width: 640, height: 480, camera: camera, rect: cameraRect,
+            shape: .circle, microphone: microphone, systemAudio: systemAudio,
+            outputDirectory: directory, cameraEnabled: true, cameraEffectState: state)
+    }
+
+    private func feedTone(to recorder: MovieRecorder, state: CameraEffectState,
+                          microphone: Bool, packets: Int,
+                          supplySilentMicrophone: Bool = false) async throws -> Double {
+        var largestLevel: Double = 0
+        for _ in 0..<packets {
+            let timestamp = CMClockGetTime(CMClockGetHostTimeClock())
+            if supplySilentMicrophone {
+                recorder.acceptAudioFrameForTesting(try audioFrame(at: timestamp, channels: 1, amplitude: 0),
+                                                     microphone: true)
+            }
+            recorder.acceptAudioFrameForTesting(try audioFrame(at: timestamp,
+                channels: microphone ? 1 : 2), microphone: microphone)
+            try await Task.sleep(for: .milliseconds(20))
+            largestLevel = max(largestLevel, state.snapshot().level)
+        }
+        await withCheckedContinuation { continuation in
+            recorder.queue.async { continuation.resume() }
+        }
+        return max(largestLevel, state.snapshot().level)
+    }
+
+    private func waitForVideoFrames(_ minimum: Int, from recorder: MovieRecorder) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+        while await recorder.videoFrameCountForTesting() < minimum {
+            guard ContinuousClock.now < deadline else {
+                throw NSError(domain: "AudioReactiveExportTests.frameTimeout", code: 1)
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private func decodedFrames(_ url: URL) async throws -> [CVPixelBuffer] {
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let track = try XCTUnwrap(tracks.first)
+        let descriptions = try await track.load(.formatDescriptions)
+        XCTAssertEqual(CMFormatDescriptionGetMediaSubType(try XCTUnwrap(descriptions.first)), kCMVideoCodecType_H264)
+        let reader = try AVAssetReader(asset: asset)
+        defer { reader.cancelReading() }
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        XCTAssertTrue(reader.canAdd(output))
+        reader.add(output)
+        XCTAssertTrue(reader.startReading(), reader.error?.localizedDescription ?? "Reader failed")
+        var frames: [CVPixelBuffer] = []
+        while let sample = output.copyNextSampleBuffer() {
+            frames.append(try XCTUnwrap(CMSampleBufferGetImageBuffer(sample)))
+        }
+        XCTAssertEqual(reader.status, .completed, reader.error?.localizedDescription ?? "Decode incomplete")
+        return frames
+    }
+
+    private func hasMarker(_ frame: CVPixelBuffer, _ color: [UInt8]) -> Bool {
+        guard CVPixelBufferLockBaseAddress(frame, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(frame) else { return false }
+        let pixels = base.assumingMemoryBound(to: UInt8.self)
+        let offset = 12 * CVPixelBufferGetBytesPerRow(frame) + 12 * 4
+        return (0..<3).allSatisfy { abs(Int(pixels[offset + $0]) - Int(color[$0])) <= 30 }
+    }
+
+    private func meanBlackDensity(_ frames: [CVPixelBuffer]) throws -> Double {
+        XCTAssertFalse(frames.isEmpty)
+        guard !frames.isEmpty else { return 0 }
+        return try frames.map(annulusBlackDensity).reduce(0, +) / Double(frames.count)
+    }
+
+    /// Samples only outside the 192-pixel camera face, clear of its resting outline and white halo.
+    private func annulusBlackDensity(_ frame: CVPixelBuffer) throws -> Double {
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(frame, .readOnly), kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+        let pixels = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRow(frame)
+        var black = 0
+        var total = 0
+        for y in 77..<308 {
+            for x in 204..<436 {
+                let distance = hypot(Double(x) + 0.5 - 320, Double(y) + 0.5 - 192)
+                guard distance >= 99, distance <= 113 else { continue }
+                let offset = (CVPixelBufferGetHeight(frame) - 1 - y) * stride + x * 4
+                if (0..<3).allSatisfy({ pixels[offset + $0] < 80 }) { black += 1 }
+                total += 1
+            }
+        }
+        XCTAssertGreaterThan(total, 1_000)
+        return Double(black) / Double(max(1, total))
+    }
+
+    private func assertScreenOnly(_ frame: CVPixelBuffer) throws {
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(frame, .readOnly), kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+        let pixels = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRow(frame)
+        var largestDifference = 0
+        for y in 0..<CVPixelBufferGetHeight(frame) {
+            for x in 0..<CVPixelBufferGetWidth(frame) {
+                // The phase marker is intentionally colored; include an encoding margin around it.
+                guard x >= 40 || y >= 40 else { continue }
+                let offset = y * stride + x * 4
+                for channel in 0..<3 {
+                    largestDifference = max(largestDifference,
+                        abs(Int(pixels[offset + channel]) - Int(background[channel])))
+                }
+            }
+        }
+        XCTAssertLessThanOrEqual(largestDifference, 30,
+            "Camera Off must leave no camera or reactive ring in any saved screen pixel")
+    }
+
+    private func screenFrame(marker: [UInt8]) throws -> CVPixelBuffer {
+        let frame = try solidFrame(width: 640, height: 480, color: background)
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(frame, []), kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(frame, []) }
+        let pixels = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRow(frame)
+        for y in 0..<32 {
+            for x in 0..<32 {
+                for channel in 0..<4 { pixels[y * stride + x * 4 + channel] = marker[channel] }
+            }
+        }
+        return frame
+    }
+
+    private func solidFrame(width: Int, height: Int, color: [UInt8]) throws -> CVPixelBuffer {
+        var result: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA,
+            [kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary, &result), kCVReturnSuccess)
+        let frame = try XCTUnwrap(result)
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(frame, []), kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(frame, []) }
+        let pixels = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).assumingMemoryBound(to: UInt8.self)
+        let stride = CVPixelBufferGetBytesPerRow(frame)
+        for y in 0..<height {
+            for x in 0..<width {
+                for channel in 0..<4 { pixels[y * stride + x * 4 + channel] = color[channel] }
+            }
+        }
+        return frame
+    }
+
+    private func audioFrame(at timestamp: CMTime, channels: UInt32,
+                            amplitude: Float = 0.7) throws -> CMSampleBuffer {
+        let frameCount = 960
+        let bytesPerFrame = channels * 4
+        var stream = AudioStreamBasicDescription(mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: bytesPerFrame, mFramesPerPacket: 1, mBytesPerFrame: bytesPerFrame,
+            mChannelsPerFrame: channels, mBitsPerChannel: 32, mReserved: 0)
+        var format: CMAudioFormatDescription?
+        XCTAssertEqual(CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &stream,
+            layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil,
+            extensions: nil, formatDescriptionOut: &format), noErr)
+        var block: CMBlockBuffer?
+        let byteCount = frameCount * Int(bytesPerFrame)
+        XCTAssertEqual(CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault,
+            memoryBlock: nil, blockLength: byteCount, blockAllocator: kCFAllocatorDefault,
+            customBlockSource: nil, offsetToData: 0, dataLength: byteCount,
+            flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block), noErr)
+        let dataBlock = try XCTUnwrap(block)
+        var pointer: UnsafeMutablePointer<Int8>?
+        XCTAssertEqual(CMBlockBufferGetDataPointer(dataBlock, atOffset: 0, lengthAtOffsetOut: nil,
+            totalLengthOut: nil, dataPointerOut: &pointer), noErr)
+        try XCTUnwrap(pointer).withMemoryRebound(to: Float.self, capacity: frameCount * Int(channels)) { values in
+            for frame in 0..<frameCount {
+                let value = sin(Float(frame) / 48_000 * 440 * 2 * .pi) * amplitude
+                for channel in 0..<Int(channels) { values[frame * Int(channels) + channel] = value }
+            }
+        }
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48_000),
+            presentationTimeStamp: timestamp, decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        XCTAssertEqual(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: dataBlock,
+            formatDescription: try XCTUnwrap(format), sampleCount: frameCount, sampleTimingEntryCount: 1,
+            sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil,
+            sampleBufferOut: &sample), noErr)
+        return try XCTUnwrap(sample)
+    }
+
+    private func temporaryDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HorusAudioReactiveExportTests-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+}

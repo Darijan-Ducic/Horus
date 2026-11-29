@@ -21,6 +21,7 @@ final class RecordingEngine: ObservableObject {
     @Published private(set) var systemAudioEnabled = false
     @Published var errorMessage: String?
     var onFinished: ((URL) -> Void)?
+    let cameraEffect = CameraEffectState()
 
     private var stream: SCStream?
     private var configuration: SCStreamConfiguration?
@@ -73,6 +74,7 @@ final class RecordingEngine: ObservableObject {
         latestOverlayRect = overlayRect
         latestOverlayShape = shape
         latestCameraEnabled = cameraEnabled
+        cameraEffect.reset()
 
         do {
             try checkStart(id)
@@ -112,7 +114,8 @@ final class RecordingEngine: ObservableObject {
                                           rect: latestOverlayRect, shape: latestOverlayShape,
                                           microphone: true, systemAudio: true,
                                           microphoneGain: self.microphoneGain, systemGain: self.systemGain,
-                                          cameraEnabled: latestCameraEnabled)
+                                          cameraEnabled: latestCameraEnabled,
+                                          cameraEffectState: cameraEffect)
             movie.setAudioEnabled(microphone: microphone, systemAudio: systemAudio)
             movie.onFailure = { [weak self] error in
                 Task { @MainActor [weak self] in
@@ -244,6 +247,7 @@ final class RecordingEngine: ObservableObject {
         stream = nil
         configuration = nil
         recorder = nil
+        cameraEffect.reset()
         startedAt = nil
         runID = nil
         state = .idle
@@ -293,6 +297,9 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private let microphoneInput: AVAssetWriterInput?
     private let camera: CameraService
     private let cameraFrameProvider: () -> CVPixelBuffer?
+    private let cameraEffectState: CameraEffectState?
+    private let ringRenderer = CameraRingRenderer()
+    private var voiceEnvelope = VoiceActivityEnvelope()
     private let context = CIContext(options: [.cacheIntermediates: false])
     private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     private let bounds: CGRect
@@ -332,10 +339,12 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
          microphone: Bool, systemAudio: Bool, microphoneGain: Double = 1, systemGain: Double = 1,
          outputDirectory: URL? = nil,
          cameraFrameProvider: (() -> CVPixelBuffer?)? = nil,
-         cameraEnabled: Bool = true) throws {
+         cameraEnabled: Bool = true, cameraEffectState: CameraEffectState? = nil) throws {
         self.camera = camera
         self.cameraFrameProvider = cameraFrameProvider ?? { camera.latestPixelBuffer() }
         self.cameraEnabled = cameraEnabled
+        self.cameraEffectState = cameraEffectState
+        cameraEffectState?.reset()
         self.rect = Self.clamped(rect)
         self.shape = shape
         self.microphoneGain = AudioGain.clamped(microphoneGain)
@@ -443,6 +452,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         queue.async { [self] in
             microphoneGain = AudioGain.clamped(microphone)
             systemGain = AudioGain.clamped(system)
+            if microphoneGain == 0 { voiceEnvelope.reset(); cameraEffectState?.reset() }
         }
     }
 
@@ -452,6 +462,10 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         microphoneEnabled = microphone
         systemAudioEnabled = systemAudio
         audioEnableLock.unlock()
+        if !microphone {
+            cameraEffectState?.reset()
+            queue.async { [self] in voiceEnvelope.reset() }
+        }
     }
 
     /// Change the gate synchronously so already-queued renders honor Off, even with a stale frame.
@@ -459,6 +473,10 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         cameraEnableLock.lock()
         cameraEnabled = enabled
         cameraEnableLock.unlock()
+        if !enabled {
+            cameraEffectState?.reset()
+            queue.async { [self] in voiceEnvelope.reset() }
+        }
     }
 
     private func cameraIsEnabled() -> Bool {
@@ -483,6 +501,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 appendMutedSilence(until: time)
             }
             active = false
+            cameraEffectState?.reset()
             timer?.cancel()
             timer = nil
         }
@@ -496,6 +515,8 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 timer?.cancel()
                 timer = nil
                 writer.cancelWriting()
+                cameraEffectState?.reset()
+                voiceEnvelope.reset()
                 try? FileManager.default.removeItem(at: temporaryURL)
                 cleanupScratchFiles()
                 continuation.resume()
@@ -504,7 +525,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     func finish() async -> Result<URL, Error> {
-        defer { cleanupScratchFiles() }
+        defer { cleanupScratchFiles(); cameraEffectState?.reset() }
         let writing: Result<Void, Error> = await withCheckedContinuation { continuation in
             queue.async { [self] in
                 active = false
@@ -629,6 +650,16 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             if latestVideoTime.isValid, CMTimeCompare(timestamp, latestVideoTime) <= 0 { return }
             let cameraFrame = cameraIsEnabled() ? cameraFrameProvider() : nil
             let hasOverlay = cameraFrame != nil && rect.width * bounds.width >= 2 && rect.height * bounds.height >= 2
+            var effectFrame: CameraEffectFrame?
+            if hasOverlay, shape == .circle, let cameraEffectState {
+                let frame = voiceEnvelope.frame(at: timestamp.seconds,
+                    microphoneEnabled: enabledGain(microphoneGain, microphone: true) > 0)
+                effectFrame = frame
+                if active { cameraEffectState.publish(frame) }
+            } else {
+                voiceEnvelope.reset()
+                cameraEffectState?.reset()
+            }
             // Screen-only recordings need no GPU composition or extra full-size copy.
             if !hasOverlay,
                CVPixelBufferGetWidth(screen) == Int(bounds.width),
@@ -649,6 +680,13 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             }
             if hasOverlay, let cameraFrame {
                 image = compositeCamera(cameraFrame, over: image)
+                if let effectFrame {
+                    let face = CGRect(x: rect.minX * bounds.width, y: rect.minY * bounds.height,
+                                      width: rect.width * bounds.width, height: rect.height * bounds.height)
+                    if let ring = ringRenderer.image(around: face, frame: effectFrame) {
+                        image = ring.composited(over: image)
+                    }
+                }
             }
             context.render(image, to: output, bounds: bounds, colorSpace: colorSpace)
             appendVideo(output, at: timestamp)
@@ -756,6 +794,10 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             }
             let adjusted = try AudioGain.applying(enabledGain(gain, microphone: microphone), to: buffer)
             guard input.append(adjusted) else { fail(writer.error ?? RecordingError.writerFailed); return }
+            if microphone, cameraEffectState != nil {
+                let rms = (try? PCMLevelMeter.measure(adjusted).rms) ?? 0
+                voiceEnvelope.ingest(rms: rms, at: time.seconds)
+            }
             endTime = CMTimeAdd(time, CMTime(value: Int64(CMSampleBufferGetNumSamples(buffer)),
                                             timescale: CMTimeScale(stream.mSampleRate.rounded())))
         } catch {
@@ -803,6 +845,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private func fail(_ error: Error) {
         guard firstFailure == nil, !finishing else { return }
         firstFailure = error
+        cameraEffectState?.reset()
         active = false
         timer?.cancel()
         timer = nil

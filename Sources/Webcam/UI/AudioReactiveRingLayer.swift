@@ -1,0 +1,122 @@
+import AppKit
+import QuartzCore
+
+/// A vector sibling of the camera content; microphone ticks only replace its path.
+final class AudioReactiveRingLayer: CAShapeLayer {
+    private var faceRect = CGRect.zero
+    private var effectFrame = CameraEffectFrame.quiet
+
+    override init() {
+        super.init()
+        fillRule = .evenOdd
+        fillColor = NSColor.black.cgColor
+        strokeColor = NSColor.white.cgColor
+        lineJoin = .round
+        masksToBounds = false
+    }
+
+    override init(layer: Any) { super.init(layer: layer) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(around frame: CGRect, contentsScale: CGFloat) {
+        let outer = AudioReactiveRingGeometry.outerFrame(for: frame)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.frame = outer
+        self.contentsScale = contentsScale
+        faceRect = frame.offsetBy(dx: -outer.minX, dy: -outer.minY)
+        lineWidth = 1.3 * min(frame.width, frame.height) / 220
+        updatePath()
+        CATransaction.commit()
+    }
+
+    func update(frame: CameraEffectFrame) {
+        guard frame.level != effectFrame.level || frame.hostTime != effectFrame.hostTime else { return }
+        effectFrame = frame
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        updatePath()
+        CATransaction.commit()
+    }
+
+    private func updatePath() {
+        path = AudioReactiveRingGeometry.path(around: faceRect,
+            level: effectFrame.level, hostTime: effectFrame.hostTime)
+    }
+}
+
+/// Polls the thread-safe frame box without invalidating the surrounding SwiftUI view.
+/// A hidden, closed, detached, or occluded preview owns no running timer.
+final class CameraRingAnimator {
+    private weak var view: NSView?
+    private let ringLayer: AudioReactiveRingLayer
+    private var effectState: CameraEffectState?
+    private var enabled = false
+    private var timer: Timer?
+    private var windowObservers: [NSObjectProtocol] = []
+
+    var isPolling: Bool { timer != nil }
+
+    init(view: NSView, ringLayer: AudioReactiveRingLayer) {
+        self.view = view
+        self.ringLayer = ringLayer
+    }
+
+    deinit {
+        timer?.invalidate()
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+    }
+
+    func configure(effectState: CameraEffectState?, enabled: Bool) {
+        self.effectState = effectState
+        self.enabled = enabled
+        updateVisibility()
+    }
+
+    func windowDidChange() {
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers.removeAll()
+        if let window = view?.window {
+            let center = NotificationCenter.default
+            windowObservers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
+                object: window, queue: .main) { [weak self] _ in self?.updateVisibility() })
+            windowObservers.append(center.addObserver(forName: NSWindow.willCloseNotification,
+                object: window, queue: .main) { [weak self] _ in self?.stop() })
+        }
+        updateVisibility()
+    }
+
+    func updateVisibility() {
+        guard enabled, effectState != nil, let view, let window = view.window,
+              window.isVisible, window.occlusionState.contains(.visible),
+              !view.isHiddenOrHasHiddenAncestor else {
+            stop()
+            ringLayer.update(frame: .quiet)
+            return
+        }
+        updateRing()
+        guard timer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.updateRing() }
+        timer.tolerance = 0.004
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func dismantle() {
+        stop()
+        effectState = nil
+        enabled = false
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers.removeAll()
+        ringLayer.update(frame: .quiet)
+    }
+
+    private func updateRing() {
+        ringLayer.update(frame: effectState?.snapshot() ?? .quiet)
+    }
+
+    private func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+}

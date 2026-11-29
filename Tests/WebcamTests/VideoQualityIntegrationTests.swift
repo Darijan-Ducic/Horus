@@ -105,19 +105,28 @@ final class VideoQualityIntegrationTests: XCTestCase {
         let size = CGSize(width: 2940, height: 1912)
         let camera = CameraService()
         let cameraFrame = try detailedFrame(width: 640, height: 480)
+        let effect = cameraOverlay ? CameraEffectState() : nil
         let recorder = try MovieRecorder(width: Int(size.width), height: Int(size.height), camera: camera,
-            rect: CGRect(x: 0.68, y: 0.05, width: 0.27, height: 0.27), shape: .circle,
-            microphone: false, systemAudio: false, outputDirectory: directory,
-            cameraFrameProvider: { cameraFrame }, cameraEnabled: cameraOverlay)
+            rect: CGRect(x: 0.68, y: 0.05, width: 440 / size.width, height: 440 / size.height), shape: .circle,
+            microphone: cameraOverlay, systemAudio: false, outputDirectory: directory,
+            cameraFrameProvider: { cameraFrame }, cameraEnabled: cameraOverlay, cameraEffectState: effect)
         recorder.acceptScreenFrame(try detailedFrame(width: Int(size.width), height: Int(size.height)))
         recorder.begin()
         do {
             try await waitForVideoFrames(3, from: recorder)
-            try await Task.sleep(for: .milliseconds(500))
             // A two-second measurement follows startup/warmup. Cadence is reported, never
             // required to meet a machine-dependent floor on loaded development machines.
-            try await Task.sleep(for: .seconds(2))
+            let end = ContinuousClock.now.advanced(by: .milliseconds(2500))
+            while ContinuousClock.now < end {
+                if cameraOverlay {
+                    recorder.acceptAudioFrameForTesting(try tone(at: hostTime()), microphone: true)
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            if let effect { XCTAssertGreaterThan(effect.snapshot().level, 0.2) }
             recorder.pause()
+            await drain(recorder)
+            if let effect { XCTAssertEqual(effect.snapshot().level, 0, "Stop must clear the native ring while saving") }
             let url = try await recorder.finish().get()
             let summary = try await inspectVideo(url, expectedSize: size)
             let lastTime = try XCTUnwrap(summary.presentationTimes.last)
