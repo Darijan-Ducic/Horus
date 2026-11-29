@@ -96,9 +96,10 @@ final class AppModel: ObservableObject {
 
     private func refreshDisplayInventory() {
         screenSelection.refresh(NSScreen.screens.map { screen in
-            CaptureDisplay(id: screen.displayID, frame: screen.frame, name: screen.localizedName,
-                           pixelSize: CGSize(width: CGDisplayPixelsWide(screen.displayID),
-                                             height: CGDisplayPixelsHigh(screen.displayID)),
+            let mode = CGDisplayCopyDisplayMode(screen.displayID)
+            return CaptureDisplay(id: screen.displayID, frame: screen.frame, name: screen.localizedName,
+                           pixelSize: CGSize(width: mode?.pixelWidth ?? CGDisplayPixelsWide(screen.displayID),
+                                             height: mode?.pixelHeight ?? CGDisplayPixelsHigh(screen.displayID)),
                            backingScale: screen.backingScaleFactor)
         })
         availableDisplays = screenSelection.availableDisplays

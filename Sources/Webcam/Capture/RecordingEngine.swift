@@ -88,13 +88,16 @@ final class RecordingEngine: ObservableObject {
             let ownApplications = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
             let filter = SCContentFilter(display: display, excludingApplications: ownApplications, exceptingWindows: [])
             let config = SCStreamConfiguration()
-            // Match the studio's resolution estimate and use even H.264 dimensions.
-            let nativeWidth = CGDisplayPixelsWide(displayID)
-            let nativeHeight = CGDisplayPixelsHigh(displayID)
-            let outputSize = OverlayGeometry.outputSize(displaySize: CGSize(width: nativeWidth, height: nativeHeight))
+            // A scaled Retina mode's CGDisplayPixelsWide can be its logical width.
+            // ScreenCaptureKit supplies the actual content-to-pixel scale.
+            let mode = CGDisplayCopyDisplayMode(displayID)
+            let fallbackSize = CGSize(width: mode?.pixelWidth ?? CGDisplayPixelsWide(displayID),
+                                      height: mode?.pixelHeight ?? CGDisplayPixelsHigh(displayID))
+            let outputSize = VideoRecordingQuality.resolution(points: filter.contentRect.size,
+                pixelScale: CGFloat(filter.pointPixelScale), fallbackPixelSize: fallbackSize)
             config.width = Int(outputSize.width)
             config.height = Int(outputSize.height)
-            config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
+            config.minimumFrameInterval = VideoRecordingQuality.frameDuration
             config.queueDepth = 5
             config.pixelFormat = kCVPixelFormatType_32BGRA
             config.colorSpaceName = CGColorSpace.sRGB
@@ -278,6 +281,8 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private(set) var warningMessage: String?
     #if DEBUG
     var audioExportFailureForTesting: Error?
+    var videoReadinessForTesting: (() -> Bool)?
+    var finalVideoReadinessForTesting: (() -> Bool)?
     private var encodedVideoFrameCount = 0
     #endif
 
@@ -303,6 +308,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var finishing = false
     private var sessionStart = CMTime.invalid
     private var latestVideoTime = CMTime.invalid
+    private var requestedStopTime = CMTime.invalid
     private var latestSystemTime = CMTime.invalid
     private var latestMicrophoneTime = CMTime.invalid
     private var latestSystemEnd = CMTime.invalid
@@ -320,7 +326,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var firstFailure: Error?
     private var maskKey: String?
     private var maskImage: CIImage?
-    private static let frameDuration = CMTime(value: 1, timescale: 30)
+    private static let frameDuration = VideoRecordingQuality.frameDuration
 
     init(width: Int, height: Int, camera: CameraService, rect: CGRect, shape: CameraShape,
          microphone: Bool, systemAudio: Bool, microphoneGain: Double = 1, systemGain: Double = 1,
@@ -352,9 +358,11 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             AVVideoWidthKey: width,
             AVVideoHeightKey: height,
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: min(36_000_000, max(6_000_000, width * height * 5)),
-                AVVideoExpectedSourceFrameRateKey: 30,
-                AVVideoMaxKeyFrameIntervalKey: 60,
+                AVVideoAverageBitRateKey: VideoRecordingQuality.bitrate(width: width, height: height),
+                AVVideoExpectedSourceFrameRateKey: VideoRecordingQuality.targetFPS,
+                AVVideoMaxKeyFrameIntervalKey: VideoRecordingQuality.maximumKeyFrameInterval,
+                AVVideoMaxKeyFrameIntervalDurationKey: VideoRecordingQuality.maximumKeyFrameIntervalDuration,
+                AVVideoAllowFrameReorderingKey: false,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
             ],
             AVVideoColorPropertiesKey: [
@@ -385,7 +393,8 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             active = true
             startClock = .now()
             let clock = DispatchSource.makeTimerSource(queue: queue)
-            clock.schedule(deadline: .now(), repeating: 1.0 / 30.0, leeway: .milliseconds(2))
+            clock.schedule(deadline: .now(), repeating: 1.0 / Double(VideoRecordingQuality.targetFPS),
+                           leeway: .milliseconds(1))
             clock.setEventHandler { [weak self] in self?.tick() }
             timer = clock
             clock.resume()
@@ -469,6 +478,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             // One last image extends the video to the actual stop time, including a static screen.
             if active {
                 let time = CMClockGetTime(CMClockGetHostTimeClock())
+                requestedStopTime = time
                 render(at: time)
                 appendMutedSilence(until: time)
             }
@@ -501,7 +511,6 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 finishing = true
                 timer?.cancel()
                 timer = nil
-                screen = nil
                 guard hasStarted, latestVideoTime.isNumeric else {
                     writer.cancelWriting()
                     continuation.resume(returning: .failure(firstFailure ?? RecordingError.noFrames))
@@ -511,15 +520,26 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                     continuation.resume(returning: .failure(writer.error ?? firstFailure ?? RecordingError.writerFailed))
                     return
                 }
-                writer.endSession(atSourceTime: CMTimeAdd(latestVideoTime, Self.frameDuration))
-                videoInput.markAsFinished()
-                systemInput?.markAsFinished()
-                microphoneInput?.markAsFinished()
-                writer.finishWriting { [self] in
-                    if writer.status == .completed {
-                        continuation.resume(returning: .success(()))
-                    } else {
+                // endSession alone cannot extend the video track after dropped frames.
+                // Drain one final image at the real stop time before finishing inputs.
+                drainFinalFrame(deadline: .now() + .seconds(3)) { [self] in
+                    screen = nil
+                    guard writer.status == .writing else {
                         continuation.resume(returning: .failure(writer.error ?? RecordingError.writerFailed))
+                        return
+                    }
+                    let lastFrameEnd = CMTimeAdd(latestVideoTime, Self.frameDuration)
+                    let stopTime = requestedStopTime.isNumeric ? requestedStopTime : lastFrameEnd
+                    writer.endSession(atSourceTime: CMTimeMaximum(lastFrameEnd, stopTime))
+                    videoInput.markAsFinished()
+                    systemInput?.markAsFinished()
+                    microphoneInput?.markAsFinished()
+                    writer.finishWriting { [self] in
+                        if writer.status == .completed {
+                            continuation.resume(returning: .success(()))
+                        } else {
+                            continuation.resume(returning: .failure(writer.error ?? RecordingError.writerFailed))
+                        }
                     }
                 }
             }
@@ -590,8 +610,8 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         appendMutedSilence(until: time)
     }
 
-    private func render(at timestamp: CMTime) {
-        guard let screen, firstFailure == nil, !finishing else { return }
+    private func render(at timestamp: CMTime, finalFrame: Bool = false) {
+        guard let screen, firstFailure == nil || finalFrame, !finishing || finalFrame else { return }
         autoreleasepool {
             if !hasStarted {
                 guard writer.startWriting() else { fail(writer.error ?? RecordingError.writerFailed); return }
@@ -601,7 +621,22 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             }
             guard writer.status == .writing else { fail(writer.error ?? RecordingError.writerFailed); return }
             guard videoInput.isReadyForMoreMediaData else { return }
+            #if DEBUG
+            let isReady = finalFrame ? (finalVideoReadinessForTesting?() ?? true)
+                                     : (videoReadinessForTesting?() ?? true)
+            guard isReady else { return }
+            #endif
             if latestVideoTime.isValid, CMTimeCompare(timestamp, latestVideoTime) <= 0 { return }
+            let cameraFrame = cameraIsEnabled() ? cameraFrameProvider() : nil
+            let hasOverlay = cameraFrame != nil && rect.width * bounds.width >= 2 && rect.height * bounds.height >= 2
+            // Screen-only recordings need no GPU composition or extra full-size copy.
+            if !hasOverlay,
+               CVPixelBufferGetWidth(screen) == Int(bounds.width),
+               CVPixelBufferGetHeight(screen) == Int(bounds.height),
+               CVPixelBufferGetPixelFormatType(screen) == kCVPixelFormatType_32BGRA {
+                appendVideo(screen, at: timestamp)
+                return
+            }
             guard let pool = adaptor.pixelBufferPool else { fail(RecordingError.writerSetup); return }
             var output: CVPixelBuffer?
             guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &output) == kCVReturnSuccess,
@@ -612,18 +647,47 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 image = image.transformed(by: CGAffineTransform(scaleX: bounds.width / image.extent.width,
                                                                 y: bounds.height / image.extent.height))
             }
-            if cameraIsEnabled(), let cameraFrame = cameraFrameProvider() {
+            if hasOverlay, let cameraFrame {
                 image = compositeCamera(cameraFrame, over: image)
             }
             context.render(image, to: output, bounds: bounds, colorSpace: colorSpace)
-            guard adaptor.append(output, withPresentationTime: timestamp) else {
-                fail(writer.error ?? RecordingError.writerFailed)
+            appendVideo(output, at: timestamp)
+        }
+    }
+
+    private func appendVideo(_ frame: CVPixelBuffer, at timestamp: CMTime) {
+        guard adaptor.append(frame, withPresentationTime: timestamp) else {
+            fail(writer.error ?? RecordingError.writerFailed)
+            return
+        }
+        latestVideoTime = timestamp
+        #if DEBUG
+        encodedVideoFrameCount += 1
+        #endif
+    }
+
+    /// Called only on the writer queue after live capture and timer work have stopped.
+    private func drainFinalFrame(deadline: DispatchTime, completion: @escaping () -> Void) {
+        guard writer.status == .writing, requestedStopTime.isNumeric,
+              CMTimeCompare(requestedStopTime, latestVideoTime) > 0 else {
+            completion()
+            return
+        }
+        if videoInput.isReadyForMoreMediaData {
+            render(at: requestedStopTime, finalFrame: true)
+            if CMTimeCompare(latestVideoTime, requestedStopTime) >= 0 {
+                completion()
                 return
             }
-            latestVideoTime = timestamp
-            #if DEBUG
-            encodedVideoFrameCount += 1
-            #endif
+        }
+        if DispatchTime.now() < deadline {
+            queue.asyncAfter(deadline: .now() + .milliseconds(5)) { [self] in
+                drainFinalFrame(deadline: deadline, completion: completion)
+            }
+        } else {
+            // Preserve a playable captured movie even if the encoder cannot drain.
+            warningMessage = "The recording was saved, but its final video frame could not be extended."
+            completion()
         }
     }
 
@@ -749,25 +813,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         #if DEBUG
         if let audioExportFailureForTesting { throw audioExportFailureForTesting }
         #endif
-        let asset = AVURLAsset(url: temporaryURL)
-        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
-        // If a device produced no audio samples, preserve the track that did arrive.
-        guard audioTracks.count > 1 else {
-            try FileManager.default.moveItem(at: temporaryURL, to: finalURL)
-            return
-        }
-        let audioMix = AVMutableAudioMix()
-        audioMix.inputParameters = audioTracks.map { track in
-            let parameters = AVMutableAudioMixInputParameters(track: track)
-            parameters.setVolume(1, at: .zero)
-            return parameters
-        }
-        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
-            throw RecordingError.writerSetup
-        }
-        exporter.audioMix = audioMix
-        exporter.shouldOptimizeForNetworkUse = true
-        try await exporter.export(to: finalURL, as: .mp4)
+        try await MixedAudioExporter.export(source: temporaryURL, to: finalURL)
         try FileManager.default.removeItem(at: temporaryURL)
     }
 
