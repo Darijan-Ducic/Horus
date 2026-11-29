@@ -27,7 +27,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
             return
         }
         if cameraPanel == nil {
-            let panel = makePanel()
+            let panel = Self.makePanel()
             panel.title = "Camera"
             panel.delegate = self
             let content = CameraDragView(frame: .zero)
@@ -75,7 +75,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
 
     func showRecordingControls() {
         if controlsPanel == nil {
-            let panel = makePanel()
+            let panel = Self.makePanel()
             panel.title = "Recording controls"
             panel.contentView = NSHostingView(rootView: RecordingControlsView(model: model, engine: model.engine))
             panel.setContentSize(CGSize(width: 242, height: 56))
@@ -100,7 +100,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
         controlsPanel = nil
     }
 
-    private func makePanel() -> NSPanel {
+    static func makePanel() -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .floating
         panel.isOpaque = false
@@ -108,7 +108,8 @@ final class OverlayController: NSObject, NSWindowDelegate {
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        // Space membership alone does not join another app's window set.
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
         return panel
     }
 }
