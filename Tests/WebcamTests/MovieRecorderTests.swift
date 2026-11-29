@@ -67,6 +67,111 @@ final class MovieRecorderTests: XCTestCase {
         XCTAssertTrue(try contents(directory).isEmpty)
     }
 
+    func testFirstScreenFrameWaiterResolvesAfterSyntheticFrameWithoutWriting() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = try makeRecorder(camera: CameraService(), in: directory)
+        var waiterFinished = false
+        let waiter = Task {
+            try await recorder.waitForFirstScreenFrame()
+            waiterFinished = true
+        }
+        defer { waiter.cancel() }
+
+        do {
+            try await Task.sleep(for: .milliseconds(60))
+            XCTAssertFalse(waiterFinished, "Readiness must wait for an actual screen frame.")
+            let suppliedAt = ContinuousClock.now
+            recorder.acceptScreenFrame(try solidFrame())
+            try await waiter.value
+            XCTAssertLessThan(suppliedAt.duration(to: ContinuousClock.now), .seconds(2),
+                              "A supplied frame must resolve readiness before its missing-frame timeout.")
+            let encodedFrames = await recorder.videoFrameCountForTesting()
+            XCTAssertEqual(encodedFrames, 0)
+            XCTAssertTrue(try contents(directory).isEmpty)
+        } catch {
+            waiter.cancel()
+            await recorder.cancel()
+            throw error
+        }
+        await recorder.cancel()
+    }
+
+    func testCancellingFirstScreenFrameWaiterReturnsPromptlyWithoutWriting() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = try makeRecorder(camera: CameraService(), in: directory)
+        let waiter = Task { try await recorder.waitForFirstScreenFrame() }
+        defer { waiter.cancel() }
+
+        do {
+            try await Task.sleep(for: .milliseconds(60))
+            let cancelledAt = ContinuousClock.now
+            waiter.cancel()
+            do {
+                try await waiter.value
+                XCTFail("Cancelling screen readiness must throw CancellationError.")
+            } catch is CancellationError {
+                XCTAssertLessThan(cancelledAt.duration(to: ContinuousClock.now), .seconds(2),
+                                  "Cancellation must not wait for the missing-frame timeout.")
+            }
+            let encodedFrames = await recorder.videoFrameCountForTesting()
+            XCTAssertEqual(encodedFrames, 0)
+        } catch {
+            waiter.cancel()
+            await recorder.cancel()
+            throw error
+        }
+        await recorder.cancel()
+        XCTAssertTrue(try contents(directory).isEmpty,
+                      "Cancelling screen readiness must not publish a movie or leave a partial file.")
+    }
+
+    func testPreparedScreenAndAudioRemainUnencodedUntilRecordingBegins() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = try makeRecorder(camera: CameraService(), in: directory, microphone: true)
+        recorder.acceptScreenFrame(try solidFrame())
+        recorder.acceptAudioFrameForTesting(try audioFrame(), microphone: true)
+
+        // This also drains both synthetic capture callbacks on the writer queue.
+        let warmupFrames = await recorder.videoFrameCountForTesting()
+        XCTAssertEqual(warmupFrames, 0, "Capture preparation must not encode countdown footage.")
+        XCTAssertTrue(try contents(directory).isEmpty)
+
+        recorder.begin()
+        do {
+            try await waitForVideoFrames(3, recorder: recorder)
+            recorder.pause()
+            let url = try await recorder.finish().get()
+            let asset = AVURLAsset(url: url)
+            let tracks = try await asset.loadTracks(withMediaType: .video)
+            XCTAssertEqual(tracks.count, 1)
+            XCTAssertEqual(try contents(directory).map(\.lastPathComponent), [url.lastPathComponent])
+            let encodedFrames = await recorder.videoFrameCountForTesting()
+            XCTAssertGreaterThanOrEqual(encodedFrames, 3)
+        } catch {
+            await recorder.cancel()
+            throw error
+        }
+    }
+
+    func testCancellingPreparedScreenAndAudioLeavesNoSavedMovie() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = try makeRecorder(camera: CameraService(), in: directory, microphone: true)
+        recorder.acceptScreenFrame(try solidFrame())
+        recorder.acceptAudioFrameForTesting(try audioFrame(), microphone: true)
+        let warmupFrames = await recorder.videoFrameCountForTesting()
+        XCTAssertEqual(warmupFrames, 0)
+
+        await recorder.cancel()
+        let finalFrames = await recorder.videoFrameCountForTesting()
+        XCTAssertEqual(finalFrames, 0)
+        XCTAssertTrue(try contents(directory).isEmpty,
+                      "Cancelling capture preparation must not publish a movie or leave a partial file.")
+    }
+
     func testCancelRemovesStartedPartialMovieAndPreservesOtherFiles() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -119,10 +224,54 @@ final class MovieRecorderTests: XCTestCase {
         }
     }
 
-    private func makeRecorder(camera: CameraService, in directory: URL) throws -> MovieRecorder {
+    private func makeRecorder(camera: CameraService, in directory: URL,
+                              microphone: Bool = false) throws -> MovieRecorder {
         try MovieRecorder(width: 320, height: 180, camera: camera, rect: .zero,
-                          shape: .rounded, microphone: false, systemAudio: false,
+                          shape: .rounded, microphone: microphone, systemAudio: false,
                           outputDirectory: directory)
+    }
+
+    private func waitForVideoFrames(_ minimum: Int, recorder: MovieRecorder) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while await recorder.videoFrameCountForTesting() < minimum {
+            guard ContinuousClock.now < deadline else {
+                throw NSError(domain: "MovieRecorderTests.frameTimeout", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "Timed out waiting for \(minimum) encoded video frames"
+                ])
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private func audioFrame() throws -> CMSampleBuffer {
+        let frames = 480
+        var stream = AudioStreamBasicDescription(mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+            mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
+        var format: CMAudioFormatDescription?
+        XCTAssertEqual(CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &stream,
+            layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil,
+            extensions: nil, formatDescriptionOut: &format), noErr)
+        let samples = [Float](repeating: 0.25, count: frames)
+        var block: CMBlockBuffer?
+        let byteCount = frames * MemoryLayout<Float>.size
+        XCTAssertEqual(CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
+            blockLength: byteCount, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
+            offsetToData: 0, dataLength: byteCount, flags: kCMBlockBufferAssureMemoryNowFlag,
+            blockBufferOut: &block), noErr)
+        try samples.withUnsafeBytes { bytes in
+            XCTAssertEqual(CMBlockBufferReplaceDataBytes(with: try XCTUnwrap(bytes.baseAddress),
+                blockBuffer: try XCTUnwrap(block), offsetIntoDestination: 0, dataLength: byteCount), noErr)
+        }
+        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48_000),
+            presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()), decodeTimeStamp: .invalid)
+        var result: CMSampleBuffer?
+        XCTAssertEqual(CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block,
+            formatDescription: format, sampleCount: frames, sampleTimingEntryCount: 1,
+            sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil,
+            sampleBufferOut: &result), noErr)
+        return try XCTUnwrap(result)
     }
 
     private func temporaryDirectory() throws -> URL {

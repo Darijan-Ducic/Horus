@@ -26,6 +26,17 @@ final class OverlayController: NSObject, NSWindowDelegate {
             hideCamera()
             return
         }
+        prepareCamera()
+        cameraPanel?.orderFrontRegardless()
+        (cameraPanel?.contentView as? CameraDragView)?.updateEffectsVisibility()
+        if let frame = cameraPanel?.frame {
+            model.cameraPanelDidMove(AudioReactiveRingGeometry.faceFrame(for: frame))
+        }
+    }
+
+    /// Bind and size the preview during warmup, without presenting its window.
+    func prepareCamera() {
+        guard model.cameraEnabled, model.camera.isRunning else { return }
         if cameraPanel == nil {
             let panel = Self.makePanel()
             panel.title = "Camera"
@@ -40,11 +51,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
         let content = cameraPanel?.contentView as? CameraDragView
         content?.configure(session: model.camera.session, effectState: model.engine.cameraEffect)
         moveCamera(to: model.cameraPlacement)
-        cameraPanel?.orderFrontRegardless()
-        content?.updateEffectsVisibility()
-        if let frame = cameraPanel?.frame {
-            model.cameraPanelDidMove(AudioReactiveRingGeometry.faceFrame(for: frame))
-        }
+        content?.layoutSubtreeIfNeeded()
     }
 
     func moveCamera(to anchor: CGPoint) {
@@ -87,8 +94,8 @@ final class OverlayController: NSObject, NSWindowDelegate {
         controlsPanel?.orderFrontRegardless()
     }
 
-    func hideCamera() {
-        (cameraPanel?.contentView as? CameraDragView)?.suspend()
+    func hideCamera(keepingSession: Bool = false) {
+        if !keepingSession { (cameraPanel?.contentView as? CameraDragView)?.suspend() }
         cameraPanel?.orderOut(nil)
     }
     func hideRecordingControls() { controlsPanel?.orderOut(nil) }

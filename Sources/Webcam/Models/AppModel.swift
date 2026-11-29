@@ -75,7 +75,9 @@ final class AppModel: ObservableObject {
         }.store(in: &subscriptions)
         engine.$state.removeDuplicates().dropFirst().sink { [weak self] state in
             guard let self else { return }
-            if state != .recording { self.overlay.hideCamera() }
+            if state != .recording {
+                self.overlay.hideCamera(keepingSession: state == .starting && self.preparing)
+            }
             if state == .stopping {
                 if self.cancelCameraEnable() {
                     self.engine.setCameraEnabled(false)
@@ -363,6 +365,17 @@ final class AppModel: ObservableObject {
                         try Task.checkCancellation()
                         _ = try self.currentRecordingDisplay()
                         try self.requireCameraIfEnabled()
+                        if self.cameraEnabled {
+                            self.overlay.prepareCamera()
+                            try await self.camera.waitForFirstFrame()
+                        }
+                    },
+                    prepareCapture: {
+                        let currentDisplay = try self.currentRecordingDisplay()
+                        try await self.engine.prepare(displayID: currentDisplay.id, camera: self.camera,
+                            overlayRect: self.overlay.normalizedCameraRect, shape: .circle,
+                            microphone: self.microphoneEnabled, systemAudio: self.systemAudioEnabled,
+                            cameraEnabled: self.cameraEnabled)
                     },
                     countdown: {
                         try await self.recordingCountdown.run { phase in
@@ -378,20 +391,15 @@ final class AppModel: ObservableObject {
                     },
                     startRecording: {
                         try Task.checkCancellation()
-                        let currentDisplay = try self.currentRecordingDisplay()
+                        _ = try self.currentRecordingDisplay()
                         try self.requireCameraIfEnabled()
-                        try await self.engine.start(displayID: currentDisplay.id, camera: self.camera,
-                            overlayRect: self.overlay.normalizedCameraRect, shape: .circle,
-                            microphone: self.microphoneEnabled, systemAudio: self.systemAudioEnabled,
-                            cameraEnabled: self.cameraEnabled)
+                        try self.engine.beginRecording()
+                        recordingStarted = true
+                        self.updateRecordedPlacement()
+                        self.overlay.showCamera()
+                        self.overlay.showRecordingControls()
                     })
                 if Task.isCancelled { await self.engine.stop(); return }
-                _ = try self.currentRecordingDisplay()
-                try self.requireCameraIfEnabled()
-                recordingStarted = true
-                self.updateRecordedPlacement()
-                self.overlay.showCamera()
-                self.overlay.showRecordingControls()
             } catch {
                 self.overlay.hideCamera()
                 self.overlay.hideRecordingControls()
@@ -462,21 +470,24 @@ final class AppModel: ObservableObject {
 enum RecordingCameraStartup {
     static func run(preparePermissions: () async throws -> Void,
                     prepareCamera: @MainActor () async throws -> Void,
+                    prepareCapture: @MainActor () async throws -> Void,
                     countdown: () async throws -> Void,
                     hideCountdown: () -> Void,
-                    startRecording: () async throws -> Void) async throws {
+                    startRecording: () throws -> Void) async throws {
         try Task.checkCancellation()
         try await preparePermissions()
         try Task.checkCancellation()
         var countdownHidden = false
         defer { if !countdownHidden { hideCountdown() } }
         async let cameraReady: Void = prepareCamera()
+        async let captureReady: Void = prepareCapture()
         try await countdown()
         try await cameraReady
+        try await captureReady
         hideCountdown()
         countdownHidden = true
         try Task.checkCancellation()
-        try await startRecording()
+        try startRecording()
     }
 }
 

@@ -78,6 +78,19 @@ final class CameraService: ObservableObject {
         worker.stop()
     }
 
+    func waitForFirstFrame() async throws {
+        let request = generation
+        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+        while true {
+            try Task.checkCancellation()
+            guard generation == request else { throw CancellationError() }
+            guard isRunning else { throw CameraError.configuration }
+            if latestPixelBuffer() != nil { return }
+            guard ContinuousClock.now < deadline else { throw CameraError.configuration }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     nonisolated func latestPixelBuffer() -> CVPixelBuffer? {
         worker.latestPixelBuffer()
     }

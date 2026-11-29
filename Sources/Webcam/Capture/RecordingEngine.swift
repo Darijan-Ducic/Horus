@@ -36,6 +36,7 @@ final class RecordingEngine: ObservableObject {
     private var latestOverlayRect: CGRect = .zero
     private var latestOverlayShape: CameraShape = .circle
     private var latestCameraEnabled = true
+    private var capturePrepared = false
 
     /// Resolve prompts before the countdown; start also rechecks access in case it changed.
     func preparePermissions(microphone: Bool) async throws {
@@ -56,7 +57,7 @@ final class RecordingEngine: ObservableObject {
         }
     }
 
-    func start(displayID: CGDirectDisplayID, camera: CameraService, overlayRect: CGRect,
+    func prepare(displayID: CGDirectDisplayID, camera: CameraService, overlayRect: CGRect,
                shape: CameraShape, microphone: Bool, systemAudio: Bool,
                microphoneGain: Double = 1, systemGain: Double = 1,
                cameraEnabled: Bool = true) async throws {
@@ -65,6 +66,7 @@ final class RecordingEngine: ObservableObject {
         let id = UUID()
         runID = id
         state = .starting
+        capturePrepared = false
         errorMessage = nil
         failureMessage = nil
         elapsed = 0
@@ -137,15 +139,9 @@ final class RecordingEngine: ObservableObject {
             configuration = config
             try await capture.startCapture()
             try checkStart(id)
-            movie.begin()
-            startedAt = Date()
-            state = .recording
-            clock = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self, let startedAt = self.startedAt, self.state == .recording else { return }
-                    self.elapsed = Date().timeIntervalSince(startedAt)
-                }
-            }
+            try await movie.waitForFirstScreenFrame()
+            try checkStart(id)
+            capturePrepared = true
         } catch {
             if runID == id {
                 clock?.invalidate()
@@ -155,11 +151,27 @@ final class RecordingEngine: ObservableObject {
                 stream = nil
                 configuration = nil
                 recorder = nil
+                capturePrepared = false
                 state = .idle
                 runID = nil
                 if !(error is CancellationError) { errorMessage = error.localizedDescription }
             }
             throw error
+        }
+    }
+
+    /// All asynchronous capture setup is complete before the visible countdown ends.
+    func beginRecording() throws {
+        guard let id = runID, let recorder, capturePrepared else { throw RecordingError.audioTransition }
+        try checkStart(id)
+        recorder.begin()
+        startedAt = Date()
+        state = .recording
+        clock = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, let startedAt = self.startedAt, self.state == .recording else { return }
+                self.elapsed = Date().timeIntervalSince(startedAt)
+            }
         }
     }
 
@@ -232,25 +244,28 @@ final class RecordingEngine: ObservableObject {
     func stop() async {
         guard state != .idle, state != .stopping else { return }
         let id = runID
+        let wasPreparing = state == .starting
         state = .stopping
         clock?.invalidate()
         clock = nil
         if let startedAt { elapsed = Date().timeIntervalSince(startedAt) }
         // Retain the stop-time camera image before releasing hardware. Draining the stream
         // and exporting audio may take longer, but neither needs a running camera session.
-        await recorder?.pausePreservingCamera()
+        if !wasPreparing { await recorder?.pausePreservingCamera() }
         guard runID == id else { return }
         onCaptureStopped?()
         if let stream {
             do { try await stream.stopCapture() }
             catch { if failureMessage == nil { failureMessage = error.localizedDescription } }
         }
-        let result = await recorder?.finish()
+        if wasPreparing { await recorder?.cancel() }
+        let result = wasPreparing ? nil : await recorder?.finish()
         let savingWarning = recorder?.warningMessage
         guard runID == id else { return }
         stream = nil
         configuration = nil
         recorder = nil
+        capturePrepared = false
         cameraEffect.reset()
         startedAt = nil
         runID = nil
@@ -416,6 +431,23 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             clock.setEventHandler { [weak self] in self?.tick() }
             timer = clock
             clock.resume()
+        }
+    }
+
+    func waitForFirstScreenFrame() async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+        while true {
+            try Task.checkCancellation()
+            let result: Result<Bool, Error> = await withCheckedContinuation { continuation in
+                queue.async { [self] in
+                    if let firstFailure { continuation.resume(returning: .failure(firstFailure)) }
+                    else if finishing { continuation.resume(returning: .failure(CancellationError())) }
+                    else { continuation.resume(returning: .success(screen != nil)) }
+                }
+            }
+            if try result.get() { return }
+            guard ContinuousClock.now < deadline else { throw RecordingError.noFrames }
+            try await Task.sleep(for: .milliseconds(20))
         }
     }
 

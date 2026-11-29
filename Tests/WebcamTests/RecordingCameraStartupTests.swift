@@ -22,6 +22,7 @@ final class RecordingCameraStartupTests: XCTestCase {
                     cameraPrepared = true
                     cameraReady.signal()
                 },
+                prepareCapture: {},
                 countdown: {
                     XCTAssertTrue(permissionsReady)
                     countdownVisible = true
@@ -73,6 +74,7 @@ final class RecordingCameraStartupTests: XCTestCase {
                     await cameraGate.wait()
                     cameraPrepared = true
                 },
+                prepareCapture: {},
                 countdown: {
                     countdownLabel = "3"
                     await countdownGate.wait()
@@ -114,6 +116,7 @@ final class RecordingCameraStartupTests: XCTestCase {
             try await RecordingCameraStartup.run(
                 preparePermissions: {},
                 prepareCamera: { cameraReady.signal() },
+                prepareCapture: {},
                 countdown: { await countdownGate.wait() },
                 hideCountdown: { hideCount += 1 },
                 startRecording: { recordingStarted = true })
@@ -146,6 +149,7 @@ final class RecordingCameraStartupTests: XCTestCase {
                     await cameraGate.wait()
                     cameraFinished = true
                 },
+                prepareCapture: {},
                 countdown: { countdownReady.signal() },
                 hideCountdown: { hideCount += 1 },
                 startRecording: { recordingStarted = true })
@@ -168,18 +172,21 @@ final class RecordingCameraStartupTests: XCTestCase {
 
     func testPermissionFailureNeverWarmsCameraOrShowsCountdown() async {
         var cameraPrepared = false
+        var capturePrepared = false
         var countdownShown = false
         var recordingStarted = false
         do {
             try await RecordingCameraStartup.run(
                 preparePermissions: { throw StartupFailure.denied },
                 prepareCamera: { cameraPrepared = true },
+                prepareCapture: { capturePrepared = true },
                 countdown: { countdownShown = true },
                 hideCountdown: {},
                 startRecording: { recordingStarted = true })
             XCTFail("Denied permissions must fail startup.")
         } catch StartupFailure.denied {
             XCTAssertFalse(cameraPrepared)
+            XCTAssertFalse(capturePrepared)
             XCTAssertFalse(countdownShown)
             XCTAssertFalse(recordingStarted)
         } catch { XCTFail("Unexpected error: \(error)") }
@@ -189,6 +196,7 @@ final class RecordingCameraStartupTests: XCTestCase {
         let entryGate = StartupGate()
         var permissionsRequested = false
         var cameraPrepared = false
+        var capturePrepared = false
         var countdownShown = false
         var recordingStarted = false
         let task = Task {
@@ -196,6 +204,7 @@ final class RecordingCameraStartupTests: XCTestCase {
             try await RecordingCameraStartup.run(
                 preparePermissions: { permissionsRequested = true },
                 prepareCamera: { cameraPrepared = true },
+                prepareCapture: { capturePrepared = true },
                 countdown: { countdownShown = true },
                 hideCountdown: {},
                 startRecording: { recordingStarted = true })
@@ -211,6 +220,7 @@ final class RecordingCameraStartupTests: XCTestCase {
         } catch is CancellationError {
             XCTAssertFalse(permissionsRequested)
             XCTAssertFalse(cameraPrepared)
+            XCTAssertFalse(capturePrepared)
             XCTAssertFalse(countdownShown)
             XCTAssertFalse(recordingStarted)
         } catch { XCTFail("Unexpected error: \(error)") }
@@ -223,6 +233,7 @@ final class RecordingCameraStartupTests: XCTestCase {
             try await RecordingCameraStartup.run(
                 preparePermissions: {},
                 prepareCamera: { throw StartupFailure.cameraUnavailable },
+                prepareCapture: {},
                 countdown: {},
                 hideCountdown: { hideCount += 1 },
                 startRecording: { recordingStarted = true })
@@ -248,6 +259,7 @@ final class RecordingCameraStartupTests: XCTestCase {
                     await cameraGate.wait()
                     cameraFinished = true
                 },
+                prepareCapture: {},
                 countdown: {
                     countdownFailed.signal()
                     throw StartupFailure.interrupted
@@ -279,6 +291,7 @@ final class RecordingCameraStartupTests: XCTestCase {
             try await RecordingCameraStartup.run(
                 preparePermissions: {},
                 prepareCamera: {},
+                prepareCapture: {},
                 countdown: {},
                 hideCountdown: { hideCount += 1 },
                 startRecording: {
@@ -291,7 +304,163 @@ final class RecordingCameraStartupTests: XCTestCase {
         } catch { XCTFail("Unexpected error: \(error)") }
     }
 
-    private enum StartupFailure: Error { case denied, interrupted, cameraUnavailable }
+    func testCapturePreparationOverlapsCountdownAndDelaysCommitUntilReady() async throws {
+        let cameraGate = StartupGate()
+        let captureGate = StartupGate()
+        let countdownGate = StartupGate()
+        let cameraReady = StartupSignal()
+        let countdownReady = StartupSignal()
+        var cameraPrepared = false
+        var capturePrepared = false
+        var countdownLabel: String?
+        var hideCount = 0
+        var recordingStarts = 0
+        let task = Task {
+            try await RecordingCameraStartup.run(
+                preparePermissions: {},
+                prepareCamera: {
+                    await cameraGate.wait()
+                    cameraPrepared = true
+                    cameraReady.signal()
+                },
+                prepareCapture: {
+                    await captureGate.wait()
+                    capturePrepared = true
+                },
+                countdown: {
+                    countdownLabel = "3"
+                    await countdownGate.wait()
+                    countdownLabel = "START"
+                    countdownReady.signal()
+                },
+                hideCountdown: {
+                    countdownLabel = nil
+                    hideCount += 1
+                },
+                startRecording: {
+                    XCTAssertTrue(cameraPrepared)
+                    XCTAssertTrue(capturePrepared)
+                    XCTAssertNil(countdownLabel)
+                    recordingStarts += 1
+                })
+        }
+        defer { task.cancel(); cameraGate.resume(); captureGate.resume(); countdownGate.resume() }
+
+        await cameraGate.waitUntilSuspended()
+        await captureGate.waitUntilSuspended()
+        await countdownGate.waitUntilSuspended()
+        XCTAssertEqual(countdownLabel, "3", "Capture setup must already be running during the countdown.")
+        cameraGate.resume()
+        countdownGate.resume()
+        await cameraReady.wait()
+        await countdownReady.wait()
+        XCTAssertEqual(countdownLabel, "START")
+        XCTAssertEqual(hideCount, 0)
+        XCTAssertEqual(recordingStarts, 0, "The synchronous commit must wait for capture setup.")
+
+        captureGate.resume()
+        try await task.value
+        XCTAssertEqual(hideCount, 1)
+        XCTAssertEqual(recordingStarts, 1)
+    }
+
+    func testCapturePreparationFailureDrainsCameraWarmupAndNeverCommits() async {
+        let cameraGate = StartupGate()
+        let captureGate = StartupGate()
+        let countdownReady = StartupSignal()
+        let captureFailed = StartupSignal()
+        var cameraFinished = false
+        var startupReturned = false
+        var hideCount = 0
+        var recordingStarted = false
+        let task = Task {
+            defer { startupReturned = true }
+            try await RecordingCameraStartup.run(
+                preparePermissions: {},
+                prepareCamera: {
+                    await cameraGate.wait()
+                    cameraFinished = true
+                },
+                prepareCapture: {
+                    await captureGate.wait()
+                    captureFailed.signal()
+                    throw StartupFailure.captureUnavailable
+                },
+                countdown: { countdownReady.signal() },
+                hideCountdown: { hideCount += 1 },
+                startRecording: { recordingStarted = true })
+        }
+        defer { task.cancel(); cameraGate.resume(); captureGate.resume() }
+
+        await cameraGate.waitUntilSuspended()
+        await captureGate.waitUntilSuspended()
+        await countdownReady.wait()
+        captureGate.resume()
+        await captureFailed.wait()
+        XCTAssertFalse(startupReturned, "Capture failure must not leave a camera warmup running after startup returns.")
+        XCTAssertFalse(recordingStarted)
+        cameraGate.resume()
+        do {
+            try await task.value
+            XCTFail("Failed capture preparation must prevent the recording commit.")
+        } catch StartupFailure.captureUnavailable {
+            XCTAssertTrue(cameraFinished)
+            XCTAssertTrue(startupReturned)
+            XCTAssertEqual(hideCount, 1)
+            XCTAssertFalse(recordingStarted)
+        } catch { XCTFail("Unexpected error: \(error)") }
+    }
+
+    func testCancellationDuringCapturePreparationDrainsWarmupsAndNeverCommits() async {
+        let cameraGate = StartupGate()
+        let captureGate = StartupGate()
+        let countdownReady = StartupSignal()
+        let captureReady = StartupSignal()
+        var cameraFinished = false
+        var captureFinished = false
+        var startupReturned = false
+        var hideCount = 0
+        var recordingStarted = false
+        let task = Task {
+            defer { startupReturned = true }
+            try await RecordingCameraStartup.run(
+                preparePermissions: {},
+                prepareCamera: {
+                    await cameraGate.wait()
+                    cameraFinished = true
+                },
+                prepareCapture: {
+                    await captureGate.wait()
+                    captureFinished = true
+                    captureReady.signal()
+                },
+                countdown: { countdownReady.signal() },
+                hideCountdown: { hideCount += 1 },
+                startRecording: { recordingStarted = true })
+        }
+        defer { task.cancel(); cameraGate.resume(); captureGate.resume() }
+
+        await cameraGate.waitUntilSuspended()
+        await captureGate.waitUntilSuspended()
+        await countdownReady.wait()
+        task.cancel()
+        captureGate.resume()
+        await captureReady.wait()
+        XCTAssertFalse(startupReturned)
+        XCTAssertFalse(recordingStarted)
+        cameraGate.resume()
+        do {
+            try await task.value
+            XCTFail("Cancellation during capture preparation must prevent the recording commit.")
+        } catch is CancellationError {
+            XCTAssertTrue(cameraFinished)
+            XCTAssertTrue(captureFinished)
+            XCTAssertEqual(hideCount, 1)
+            XCTAssertFalse(recordingStarted)
+        } catch { XCTFail("Unexpected error: \(error)") }
+    }
+
+    private enum StartupFailure: Error { case denied, interrupted, cameraUnavailable, captureUnavailable }
 }
 
 @MainActor
