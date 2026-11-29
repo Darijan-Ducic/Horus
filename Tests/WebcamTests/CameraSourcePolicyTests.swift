@@ -11,7 +11,7 @@ final class CameraSourcePolicyTests: XCTestCase {
 
     func testOverlayRequiresEnabledReadyCameraAndActualRecording() {
         XCTAssertFalse(CameraSourcePolicy.showsOverlay(enabled: true, running: true, recording: false),
-            "The idle camera preview must not create a desktop bubble.")
+            "An idle camera preference must not create a desktop bubble.")
         XCTAssertFalse(CameraSourcePolicy.showsOverlay(enabled: false, running: true, recording: true),
             "Off must hide even a frame that remains ready while the camera session stops.")
         XCTAssertFalse(CameraSourcePolicy.showsOverlay(enabled: true, running: false, recording: true),
@@ -22,10 +22,10 @@ final class CameraSourcePolicyTests: XCTestCase {
     func testOffInvalidatesPendingEnableEvenIfItsStartupCompletesLater() {
         var policy = CameraSourcePolicy()
         let request = policy.beginEnable()
-        XCTAssertTrue(policy.acceptsCompletion(request, enabled: true))
+        XCTAssertTrue(policy.acceptsCompletion(request, enabled: true, recording: true))
         policy.invalidate()
-        XCTAssertFalse(policy.acceptsCompletion(request, enabled: false))
-        XCTAssertFalse(policy.acceptsCompletion(request, enabled: true),
+        XCTAssertFalse(policy.acceptsCompletion(request, enabled: false, recording: true))
+        XCTAssertFalse(policy.acceptsCompletion(request, enabled: true, recording: true),
             "Turning On again must not revive a previous camera start.")
     }
 
@@ -33,18 +33,26 @@ final class CameraSourcePolicyTests: XCTestCase {
         var policy = CameraSourcePolicy()
         let previous = policy.beginEnable()
         let current = policy.beginEnable()
-        XCTAssertFalse(policy.acceptsCompletion(previous, enabled: true))
-        XCTAssertTrue(policy.acceptsCompletion(current, enabled: true))
-        XCTAssertFalse(policy.acceptsCompletion(current, enabled: false))
+        XCTAssertFalse(policy.acceptsCompletion(previous, enabled: true, recording: true))
+        XCTAssertTrue(policy.acceptsCompletion(current, enabled: true, recording: true))
+        XCTAssertFalse(policy.acceptsCompletion(current, enabled: false, recording: true))
     }
 
     func testStopInvalidatesPendingEnableWithoutChangingOnPreference() {
         var policy = CameraSourcePolicy()
         let interrupted = policy.beginEnable()
         policy.invalidate()
-        XCTAssertFalse(policy.acceptsCompletion(interrupted, enabled: true))
-        let previewAfterStop = policy.beginEnable()
-        XCTAssertTrue(policy.acceptsCompletion(previewAfterStop, enabled: true))
-        XCTAssertFalse(policy.acceptsCompletion(interrupted, enabled: true))
+        XCTAssertFalse(policy.acceptsCompletion(interrupted, enabled: true, recording: false))
+        let nextRecording = policy.beginEnable()
+        XCTAssertTrue(policy.acceptsCompletion(nextRecording, enabled: true, recording: true))
+        XCTAssertFalse(policy.acceptsCompletion(interrupted, enabled: true, recording: true))
+    }
+
+    func testEvenCurrentEnableCannotOpenCameraOutsideActualRecording() {
+        var policy = CameraSourcePolicy()
+        let request = policy.beginEnable()
+        XCTAssertFalse(policy.acceptsCompletion(request, enabled: true, recording: false),
+            "Idle, countdown and saving must reject an enable even before generation invalidation.")
+        XCTAssertTrue(policy.acceptsCompletion(request, enabled: true, recording: true))
     }
 }

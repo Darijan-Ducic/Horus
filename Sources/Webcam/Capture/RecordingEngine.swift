@@ -20,6 +20,7 @@ final class RecordingEngine: ObservableObject {
     @Published private(set) var microphoneEnabled = false
     @Published private(set) var systemAudioEnabled = false
     @Published var errorMessage: String?
+    var onCaptureStopped: (() -> Void)?
     var onFinished: ((URL) -> Void)?
     let cameraEffect = CameraEffectState()
 
@@ -235,8 +236,11 @@ final class RecordingEngine: ObservableObject {
         clock?.invalidate()
         clock = nil
         if let startedAt { elapsed = Date().timeIntervalSince(startedAt) }
-        // Stop the compositor immediately, then drain ScreenCaptureKit and finish the writer.
-        recorder?.pause()
+        // Retain the stop-time camera image before releasing hardware. Draining the stream
+        // and exporting audio may take longer, but neither needs a running camera session.
+        await recorder?.pausePreservingCamera()
+        guard runID == id else { return }
+        onCaptureStopped?()
         if let stream {
             do { try await stream.stopCapture() }
             catch { if failureMessage == nil { failureMessage = error.localizedDescription } }
@@ -309,6 +313,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var rect: CGRect
     private var shape: CameraShape
     private var screen: CVPixelBuffer?
+    private var stoppedCameraFrame: CVPixelBuffer?
     private var timer: DispatchSourceTimer?
     private var hasStarted = false
     private var active = false
@@ -492,19 +497,34 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     func pause() {
-        queue.async { [self] in
-            // One last image extends the video to the actual stop time, including a static screen.
-            if active {
-                let time = CMClockGetTime(CMClockGetHostTimeClock())
-                requestedStopTime = time
-                render(at: time)
-                appendMutedSilence(until: time)
+        queue.async { [self] in pauseOnQueue() }
+    }
+
+    /// Returns only after the renderer is paused and the camera image needed by final drain
+    /// is retained. The camera service can then clear its frame and release capture hardware.
+    func pausePreservingCamera() async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                pauseOnQueue()
+                continuation.resume()
             }
-            active = false
-            cameraEffectState?.reset()
-            timer?.cancel()
-            timer = nil
         }
+    }
+
+    private func pauseOnQueue() {
+        // One last image extends the video to the actual stop time, including a static screen.
+        // Retain only the camera buffer; the existing screen buffer and writer pool are reused.
+        if active {
+            stoppedCameraFrame = cameraIsEnabled() ? cameraFrameProvider() : nil
+            let time = CMClockGetTime(CMClockGetHostTimeClock())
+            requestedStopTime = time
+            render(at: time)
+            appendMutedSilence(until: time)
+        }
+        active = false
+        cameraEffectState?.reset()
+        timer?.cancel()
+        timer = nil
     }
 
     func cancel() async {
@@ -514,6 +534,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 finishing = true
                 timer?.cancel()
                 timer = nil
+                stoppedCameraFrame = nil
                 writer.cancelWriting()
                 cameraEffectState?.reset()
                 voiceEnvelope.reset()
@@ -528,16 +549,21 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         defer { cleanupScratchFiles(); cameraEffectState?.reset() }
         let writing: Result<Void, Error> = await withCheckedContinuation { continuation in
             queue.async { [self] in
+                if active {
+                    stoppedCameraFrame = cameraIsEnabled() ? cameraFrameProvider() : nil
+                }
                 active = false
                 finishing = true
                 timer?.cancel()
                 timer = nil
                 guard hasStarted, latestVideoTime.isNumeric else {
+                    stoppedCameraFrame = nil
                     writer.cancelWriting()
                     continuation.resume(returning: .failure(firstFailure ?? RecordingError.noFrames))
                     return
                 }
                 guard writer.status == .writing else {
+                    stoppedCameraFrame = nil
                     continuation.resume(returning: .failure(writer.error ?? firstFailure ?? RecordingError.writerFailed))
                     return
                 }
@@ -545,6 +571,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 // Drain one final image at the real stop time before finishing inputs.
                 drainFinalFrame(deadline: .now() + .seconds(3)) { [self] in
                     screen = nil
+                    stoppedCameraFrame = nil
                     guard writer.status == .writing else {
                         continuation.resume(returning: .failure(writer.error ?? RecordingError.writerFailed))
                         return
@@ -648,7 +675,8 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             guard isReady else { return }
             #endif
             if latestVideoTime.isValid, CMTimeCompare(timestamp, latestVideoTime) <= 0 { return }
-            let cameraFrame = cameraIsEnabled() ? cameraFrameProvider() : nil
+            let cameraFrame = cameraIsEnabled()
+                ? (finalFrame && !active ? stoppedCameraFrame : cameraFrameProvider()) : nil
             let hasOverlay = cameraFrame != nil && rect.width * bounds.width >= 2 && rect.height * bounds.height >= 2
             var effectFrame: CameraEffectFrame?
             if hasOverlay, shape == .circle, let cameraEffectState {

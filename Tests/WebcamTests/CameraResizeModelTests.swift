@@ -7,6 +7,7 @@ final class CameraResizeModelTests: XCTestCase {
     func testResizingSharesTheDiameterAndAnchorWithoutStartingCapture() throws {
         let permission = AVCaptureDevice.authorizationStatus(for: .video)
         let model = AppModel()
+        defer { model.shutdown() }
         let display = try XCTUnwrap(model.selectedDisplay)
         XCTAssertEqual(model.cameraDiameter, 220)
         for diameter in [CGFloat(120), 360, 220] {
@@ -23,12 +24,17 @@ final class CameraResizeModelTests: XCTestCase {
             XCTAssertEqual(actual.midY, proposed.midY, accuracy: 0.000_001)
         }
         XCTAssertFalse(model.camera.isRunning)
+        XCTAssertFalse(model.camera.isStarting)
+        XCTAssertFalse(model.updatingCamera)
+        XCTAssertTrue(model.camera.session.inputs.isEmpty)
+        XCTAssertTrue(model.camera.session.outputs.isEmpty)
         XCTAssertEqual(model.engine.state, .idle)
         XCTAssertEqual(AVCaptureDevice.authorizationStatus(for: .video), permission)
     }
 
     func testInvalidFramesAndCameraOffCannotChangeTheSize() {
         let model = AppModel()
+        defer { model.shutdown() }
         for invalid in [CGRect.zero, .null, .infinite,
                         CGRect(x: 0, y: 0, width: 120, height: 180)] {
             model.resizeCamera(to: invalid)

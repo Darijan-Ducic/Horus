@@ -477,6 +477,53 @@ final class CameraPlacementCanvasTests: XCTestCase {
         XCTAssertFalse(view.accessibilityPerformIncrement())
     }
 
+    func testPositioningPlaceholderCanMoveAndResizeWithoutAttachingOrActivatingCamera() {
+        let view = makeView()
+        let session = AVCaptureSession()
+        var resizes: [CGRect] = []
+        var moves = 0
+        var activations = 0
+        configure(view, session: session, state: .positioning, anchor: CGPoint(x: 0.5, y: 0.5),
+            onMove: { _ in moves += 1 }, onActivate: { activations += 1 },
+            onResize: { resizes.append($0) })
+        XCTAssertNil(view.previewLayer.session)
+        XCTAssertTrue(view.previewLayer.isHidden)
+        XCTAssertFalse(view.bubbleLayer.isHidden)
+        XCTAssertEqual(view.accessibilityRole(), .image)
+        XCTAssertEqual(view.accessibilityLabel(), "Camera position. Drag inside to move. Drag the border to resize.")
+        XCTAssertEqual(view.accessibilityCustomActions()?.map(\.name),
+                       ["Increase camera size", "Decrease camera size"])
+        XCTAssertFalse(view.accessibilityPerformPress())
+        let edge = CGPoint(x: view.bubbleFrame.maxX, y: view.bubbleFrame.midY)
+        view.mouseDown(with: event(.leftMouseDown, at: edge))
+        view.mouseDragged(with: event(.leftMouseDragged, at: edge.applyingOffset(x: 10)))
+        view.mouseUp(with: event(.leftMouseUp, at: edge.applyingOffset(x: 10)))
+        XCTAssertEqual(resizes.last?.width ?? 0, 300, accuracy: 0.000_001)
+        let start = center(view.bubbleFrame)
+        view.mouseDown(with: event(.leftMouseDown, at: start))
+        view.mouseDragged(with: event(.leftMouseDragged, at: start.applyingOffset(x: -20)))
+        view.mouseUp(with: event(.leftMouseUp, at: start.applyingOffset(x: -20)))
+        XCTAssertEqual(moves, 1)
+        XCTAssertEqual(activations, 0)
+        XCTAssertNil(view.previewLayer.session)
+        XCTAssertFalse(session.isRunning)
+        XCTAssertTrue(session.inputs.isEmpty)
+        view.dismantle()
+    }
+
+    func testPositioningStateDetachesAnyPreviouslyAttachedPreviewSession() {
+        let view = makeView()
+        let session = AVCaptureSession()
+        configure(view, session: session, state: .running)
+        XCTAssertTrue(view.previewLayer.session === session)
+        configure(view, session: session, state: .positioning)
+        XCTAssertNil(view.previewLayer.session)
+        XCTAssertTrue(view.previewLayer.isHidden)
+        XCTAssertFalse(view.bubbleLayer.isHidden)
+        XCTAssertFalse(session.isRunning)
+        view.dismantle()
+    }
+
     private func makeView() -> CameraPlacementCanvas.CanvasView {
         CameraPlacementCanvas.CanvasView(frame: CGRect(x: 0, y: 0, width: 480, height: 270))
     }

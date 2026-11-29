@@ -10,8 +10,8 @@ struct CameraSourcePolicy {
 
     mutating func invalidate() { generation += 1 }
 
-    func acceptsCompletion(_ request: Int, enabled: Bool) -> Bool {
-        enabled && generation == request
+    func acceptsCompletion(_ request: Int, enabled: Bool, recording: Bool) -> Bool {
+        enabled && recording && generation == request
     }
 
     static func isReadyForRecording(enabled: Bool, running: Bool) -> Bool {

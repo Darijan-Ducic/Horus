@@ -140,6 +140,92 @@ final class AudioReactiveExportTests: XCTestCase {
         }
     }
 
+    func testCameraServiceCanStopBeforeBackpressuredFinalFrameWithoutLosingSavedCameraAndVoiceRing() async throws {
+        try await verifyStoppedCameraTail(cameraOff: false)
+    }
+
+    func testCameraOffAfterPreservingPauseRemovesRetainedCameraAndRingFromFinalFrame() async throws {
+        try await verifyStoppedCameraTail(cameraOff: true)
+    }
+
+    func testFinishingWithoutAnExplicitPauseKeepsSavedCamera() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let camera = CameraService()
+        camera.installFrameForTesting(try solidFrame(width: 192, height: 192, color: cameraColor))
+        let recorder = try makeRecorder(camera: camera, state: CameraEffectState(), in: directory,
+                                        microphone: false, systemAudio: false)
+        recorder.acceptScreenFrame(try screenFrame(marker: voiceMarker))
+        recorder.begin()
+        do {
+            try await waitForVideoFrames(5, from: recorder)
+            let frames = try await decodedFrames(recorder.finish().get())
+            try assertCameraCenter(XCTUnwrap(frames.last))
+            XCTAssertNil(recorder.warningMessage)
+        } catch {
+            await recorder.cancel()
+            throw error
+        }
+    }
+
+    private func verifyStoppedCameraTail(cameraOff: Bool) async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let camera = CameraService()
+        camera.installFrameForTesting(try solidFrame(width: 192, height: 192, color: cameraColor))
+        let state = CameraEffectState()
+        let recorder = try makeRecorder(camera: camera, state: state, in: directory,
+                                        microphone: true, systemAudio: false)
+        let videoGate = StopTailReadinessGate()
+        let finalGate = StopTailReadinessGate(declinedAttempts: 3)
+        recorder.videoReadinessForTesting = { videoGate.isReady() }
+        recorder.finalVideoReadinessForTesting = { finalGate.isReady() }
+        let voiceScreen = try screenFrame(marker: voiceMarker)
+        let tailScreen = try screenFrame(marker: offMarker)
+        recorder.acceptScreenFrame(voiceScreen)
+        recorder.begin()
+        do {
+            try await waitForVideoFrames(5, from: recorder)
+            let speakingLevel = try await feedTone(to: recorder, state: state, microphone: true, packets: 16)
+            XCTAssertGreaterThan(speakingLevel, 0.6)
+            videoGate.setReady(false)
+            await withCheckedContinuation { continuation in
+                recorder.queue.async { continuation.resume() }
+            }
+            let blockedCount = await recorder.videoFrameCountForTesting()
+            recorder.acceptScreenFrame(tailScreen)
+            _ = try await feedTone(to: recorder, state: state, microphone: true, packets: 10)
+
+            await recorder.pausePreservingCamera()
+            XCTAssertEqual(state.snapshot(), .quiet, "Pausing must clear the desktop voice effect before hardware release")
+            camera.stop()
+            XCTAssertNil(camera.latestPixelBuffer(), "The final render must survive the service clearing its live image")
+            if cameraOff { recorder.setCameraEnabled(false) }
+            let pausedCount = await recorder.videoFrameCountForTesting()
+            XCTAssertEqual(pausedCount, blockedCount, "The stop-time image must still be blocked before final drain")
+
+            let frames = try await decodedFrames(recorder.finish().get())
+            let finalCount = await recorder.videoFrameCountForTesting()
+            XCTAssertEqual(finalCount, blockedCount + 1, "Final drain must append exactly one stop-time image")
+            XCTAssertGreaterThanOrEqual(finalGate.attemptCount, 4, "Final drain must survive repeated encoder backpressure")
+            let finalFrame = try XCTUnwrap(frames.last)
+            XCTAssertTrue(hasMarker(finalFrame, offMarker), "The final decoded frame must contain the paused screen image")
+            if cameraOff {
+                try assertScreenOnly(finalFrame)
+            } else {
+                try assertCameraCenter(finalFrame)
+                XCTAssertGreaterThan(try annulusInkDensity(finalFrame), 0.015,
+                    "The saved stop-time image must retain the microphone-driven ring as well as the camera")
+            }
+            XCTAssertEqual(state.snapshot(), .quiet, "Inactive final draining must not leave a frozen live voice effect")
+            XCTAssertNil(recorder.warningMessage)
+            XCTAssertFalse(camera.isRunning)
+        } catch {
+            await recorder.cancel()
+            throw error
+        }
+    }
+
     private func makeRecorder(camera: CameraService, state: CameraEffectState, in directory: URL,
                               microphone: Bool, systemAudio: Bool) throws -> MovieRecorder {
         try MovieRecorder(width: 640, height: 480, camera: camera, rect: cameraRect,
@@ -213,6 +299,17 @@ final class AudioReactiveExportTests: XCTestCase {
         XCTAssertFalse(frames.isEmpty)
         guard !frames.isEmpty else { return 0 }
         return try frames.map(annulusInkDensity).reduce(0, +) / Double(frames.count)
+    }
+
+    private func assertCameraCenter(_ frame: CVPixelBuffer) throws {
+        XCTAssertEqual(CVPixelBufferLockBaseAddress(frame, .readOnly), kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+        let pixels = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).assumingMemoryBound(to: UInt8.self)
+        let offset = (CVPixelBufferGetHeight(frame) - 1 - 192) * CVPixelBufferGetBytesPerRow(frame) + 320 * 4
+        for channel in 0..<3 {
+            XCTAssertEqual(Double(pixels[offset + channel]), Double(cameraColor[channel]), accuracy: 30,
+                "The final camera image must remain after the live camera frame is cleared")
+        }
     }
 
     /// Samples beyond the 192-pixel face's quiet line tips (radius 101.53), including a
@@ -334,5 +431,35 @@ final class AudioReactiveExportTests: XCTestCase {
             .appendingPathComponent("HorusAudioReactiveExportTests-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
+    }
+
+    private final class StopTailReadinessGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private let declinedAttempts: Int
+        private var ready = true
+        private var attempts = 0
+
+        init(declinedAttempts: Int = 0) {
+            self.declinedAttempts = declinedAttempts
+        }
+
+        var attemptCount: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return attempts
+        }
+
+        func setReady(_ value: Bool) {
+            lock.lock()
+            ready = value
+            lock.unlock()
+        }
+
+        func isReady() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            attempts += 1
+            return ready && attempts > declinedAttempts
+        }
     }
 }

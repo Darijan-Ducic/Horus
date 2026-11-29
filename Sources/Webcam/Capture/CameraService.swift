@@ -30,6 +30,23 @@ final class CameraService: ObservableObject {
         }
     }
 
+    /// Permission preparation never configures a session or opens camera hardware.
+    func requestPermissionIfNeeded() async -> Bool {
+        let request = generation
+        guard !Task.isCancelled else { return false }
+        let authorized: Bool
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: authorized = true
+        case .notDetermined: authorized = await AVCaptureDevice.requestAccess(for: .video)
+        default: authorized = false
+        }
+        guard !Task.isCancelled, generation == request else { return false }
+        if !authorized {
+            errorMessage = "Allow Horus in System Settings → Privacy & Security → Camera."
+        }
+        return authorized
+    }
+
     func start(deviceID: String? = nil) async {
         guard !isStarting, !isRunning else { return }
         generation += 1
@@ -37,18 +54,9 @@ final class CameraService: ObservableObject {
         isStarting = true
         errorMessage = nil
 
-        let authorized: Bool
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized: authorized = true
-        case .notDetermined: authorized = await AVCaptureDevice.requestAccess(for: .video)
-        default: authorized = false
-        }
+        let authorized = await requestPermissionIfNeeded()
         guard generation == request else { return }
-        guard authorized else {
-            isStarting = false
-            errorMessage = "Allow Horus in System Settings → Privacy & Security → Camera."
-            return
-        }
+        guard authorized else { isStarting = false; return }
 
         let result = await worker.start(deviceID: deviceID, requestID: request)
         guard generation == request else {

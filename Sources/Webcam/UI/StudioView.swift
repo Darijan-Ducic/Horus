@@ -89,7 +89,6 @@ struct StudioView: View {
         .background { StudioWindowConfiguration().frame(width: 0, height: 0) }
         .environment(\.locale, Locale(identifier: "en"))
         .onAppear { model.reopenStudio = { openWindow(id: "studio") } }
-        .task(id: model.isBusy) { await model.startCameraPreviewIfNeeded() }
         .alert("Horus", isPresented: Binding(
             get: { model.errorMessage != nil || engine.errorMessage != nil || camera.errorMessage != nil },
             set: { if !$0 { clearErrors() } }
@@ -110,7 +109,7 @@ struct CameraPlacementView: View {
         GeometryReader { geometry in
             CameraPlacementCanvas(
                 session: camera.session,
-                cameraState: !model.cameraEnabled ? .disabled : camera.isRunning ? .running : camera.isStarting ? .starting : .inactive,
+                cameraState: model.cameraEnabled ? .positioning : .disabled,
                 displayFrame: model.selectedDisplay?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900),
                 panelSize: model.cameraPanelSize,
                 anchor: model.cameraPlacement,

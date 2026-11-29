@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Keeps the moving preview and its drawing in one native coordinate system.
 struct CameraPlacementCanvas: NSViewRepresentable {
-    enum CameraState { case disabled, inactive, starting, running }
+    enum CameraState { case disabled, positioning, inactive, starting, running }
 
     let session: AVCaptureSession
     let cameraState: CameraState
@@ -139,7 +139,7 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             self.onMove = onMove
             self.onActivate = onActivate
             self.onResize = onResize
-            setAccessibilityCustomActions([
+            let accessibilityActions = [
                 NSAccessibilityCustomAction(name: "Enable camera") { [weak self] in
                     self?.activateIfInactive() ?? false
                 },
@@ -149,7 +149,9 @@ struct CameraPlacementCanvas: NSViewRepresentable {
                 NSAccessibilityCustomAction(name: "Decrease camera size") { [weak self] in
                     self?.accessibilityPerformDecrement() ?? false
                 }
-            ])
+            ]
+            setAccessibilityCustomActions(cameraState == .positioning
+                ? Array(accessibilityActions.dropFirst()) : accessibilityActions)
             bubbleLayer.isHidden = cameraState == .disabled
             ringLayer.isHidden = cameraState == .disabled
             setAccessibilityElement(cameraState != .disabled)
@@ -157,11 +159,12 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             if previewLayer.session !== activeSession { previewLayer.session = activeSession }
             previewLayer.isHidden = cameraState != .running
             placeholderLayer.isHidden = cameraState == .running
-            icon.isHidden = cameraState != .inactive
+            icon.isHidden = cameraState != .inactive && cameraState != .positioning
             if cameraState == .starting { spinner.startAnimation(nil) }
             else { spinner.stopAnimation(nil) }
-            setAccessibilityRole(cameraState == .running ? .image : .button)
+            setAccessibilityRole(cameraState == .running || cameraState == .positioning ? .image : .button)
             setAccessibilityLabel(cameraState == .disabled ? "Screen preview. Camera off."
+                : cameraState == .positioning ? "Camera position. Drag inside to move. Drag the border to resize."
                 : cameraState == .running ? "Camera preview. Drag to move." : "Enable camera. Drag to position.")
             updateGeometry()
             ringAnimator.configure(effectState: effectState, enabled: cameraState == .running)

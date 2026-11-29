@@ -25,7 +25,6 @@ final class AppModel: ObservableObject {
     private var startTask: Task<Void, Never>?
     private var cameraTask: Task<Void, Never>?
     private var cameraSourcePolicy = CameraSourcePolicy()
-    private var startedCameraForRecording = false
     private var screenSelection = ScreenSelection()
     private var invalidatedDisplayMessage: String?
     private var handlingDisplayChange = false
@@ -59,15 +58,22 @@ final class AppModel: ObservableObject {
             self?.overlay.hideRecordingControls()
             self?.showStudio()
         }
+        engine.onCaptureStopped = { [weak self] in
+            // The writer has retained its final frame; release hardware before saving.
+            self?.cancelCameraEnable()
+            self?.camera.stop()
+        }
         engine.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &subscriptions)
         camera.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &subscriptions)
         camera.$isRunning.removeDuplicates().dropFirst().sink { [weak self] running in
-            if !running {
-                self?.engine.setCameraEnabled(false)
-                self?.overlay.hideCamera()
+            guard let self, !running else { return }
+            // Intentional Stop retains the writer's final camera frame while saving.
+            if self.engine.state == .recording || self.engine.state == .starting {
+                self.engine.setCameraEnabled(false)
             }
+            self.overlay.hideCamera()
         }.store(in: &subscriptions)
-        engine.$state.removeDuplicates().sink { [weak self] state in
+        engine.$state.removeDuplicates().dropFirst().sink { [weak self] state in
             guard let self else { return }
             if state != .recording { self.overlay.hideCamera() }
             if state == .stopping {
@@ -77,6 +83,8 @@ final class AppModel: ObservableObject {
                 }
             }
             if state == .idle {
+                self.cancelCameraEnable()
+                self.camera.stop()
                 self.overlay.hideRecordingControls()
                 // @Published delivers the new value before engine.state changes.
                 Task { @MainActor [weak self] in
@@ -153,14 +161,6 @@ final class AppModel: ObservableObject {
         setCameraEnabled(true)
     }
 
-    /// View appearance may open the default preview; construction never opens hardware.
-    func startCameraPreviewIfNeeded() async {
-        guard cameraEnabled, !isBusy, engine.state == .idle,
-              !updatingCamera, !camera.isStarting, !camera.isRunning else { return }
-        setCameraEnabled(true)
-        await cameraTask?.value
-    }
-
     func setCameraEnabled(_ enabled: Bool) {
         if !enabled {
             // Close the writer gate before releasing the session or awaiting anything.
@@ -174,6 +174,8 @@ final class AppModel: ObservableObject {
         }
         guard canToggleCamera else { return }
         cameraEnabled = true
+        // At rest this switch is a recording preference, with no permission or session work.
+        guard engine.state == .recording else { return }
         if camera.isRunning {
             engine.setCameraEnabled(true)
             overlay.showCamera()
@@ -186,17 +188,14 @@ final class AppModel: ObservableObject {
         overlay.hideCamera()
         cameraTask = Task { [weak self] in
             guard let self, !Task.isCancelled,
-                  self.cameraSourcePolicy.acceptsCompletion(request, enabled: self.cameraEnabled) else { return }
+                  self.cameraSourcePolicy.acceptsCompletion(request, enabled: self.cameraEnabled,
+                    recording: self.engine.state == .recording) else { return }
             await self.camera.start()
             guard !Task.isCancelled,
-                  self.cameraSourcePolicy.acceptsCompletion(request, enabled: self.cameraEnabled) else { return }
+                  self.cameraSourcePolicy.acceptsCompletion(request, enabled: self.cameraEnabled,
+                    recording: self.engine.state == .recording) else { return }
             self.updatingCamera = false
             self.cameraTask = nil
-            guard self.engine.state == .idle || self.engine.state == .recording else {
-                self.engine.setCameraEnabled(false)
-                self.camera.stop()
-                return
-            }
             guard self.camera.isRunning else {
                 let message = RecordingStartupError.cameraUnavailable(self.camera.errorMessage).localizedDescription
                 self.setCameraEnabled(false)
@@ -322,7 +321,6 @@ final class AppModel: ObservableObject {
         overlay.hideCamera()
         overlay.moveCamera(to: cameraPlacement)
         preparing = true
-        startedCameraForRecording = cameraEnabled && !camera.isRunning
         startTask = Task { [weak self] in
             guard let self else { return }
             var recordingStarted = false
@@ -331,42 +329,55 @@ final class AppModel: ObservableObject {
                 if !recordingStarted {
                     self.overlay.hideRecordingControls()
                     self.overlay.hideCamera()
-                    if self.startedCameraForRecording {
-                        self.camera.stop()
-                    }
+                    self.cancelCameraEnable()
+                    self.camera.stop()
                 }
-                self.startedCameraForRecording = false
                 self.preparing = false
                 self.countdown = nil
                 self.startTask = nil
                 if !recordingStarted, self.engine.state == .idle { self.releaseDisplayLock() }
             }
             do {
-                try Task.checkCancellation()
-                _ = try self.currentRecordingDisplay()
-                if self.cameraEnabled { await self.camera.start() }
-                try Task.checkCancellation()
-                _ = try self.currentRecordingDisplay()
-                try self.requireCameraIfEnabled()
-                try await self.engine.preparePermissions(microphone: self.microphoneEnabled)
-                try Task.checkCancellation()
-                _ = try self.currentRecordingDisplay()
-                try await self.recordingCountdown.run { phase in
-                    self.countdown = phase
-                    // The locked frame is valid until a topology change cancels this run.
-                    self.countdownOverlay.show(phase: phase, on: display.frame)
-                    self.overlay.showRecordingControls()
-                }
-                // Remove START before ScreenCaptureKit or a movie writer starts.
-                self.countdownOverlay.hide()
-                self.countdown = nil
-                try Task.checkCancellation()
-                let currentDisplay = try self.currentRecordingDisplay()
-                try self.requireCameraIfEnabled()
-                try await self.engine.start(displayID: currentDisplay.id, camera: self.camera,
-                    overlayRect: self.overlay.normalizedCameraRect, shape: .circle,
-                    microphone: self.microphoneEnabled, systemAudio: self.systemAudioEnabled,
-                    cameraEnabled: self.cameraEnabled)
+                try await RecordingCameraStartup.run(
+                    preparePermissions: {
+                        _ = try self.currentRecordingDisplay()
+                        if self.cameraEnabled {
+                            let authorized = await self.camera.requestPermissionIfNeeded()
+                            try Task.checkCancellation()
+                            _ = try self.currentRecordingDisplay()
+                            if self.cameraEnabled && !authorized {
+                                let failure = RecordingStartupError.cameraUnavailable(self.camera.errorMessage)
+                                self.setCameraEnabled(false)
+                                throw failure
+                            }
+                        }
+                        try await self.engine.preparePermissions(microphone: self.microphoneEnabled)
+                        try Task.checkCancellation()
+                        _ = try self.currentRecordingDisplay()
+                    },
+                    countdown: {
+                        try await self.recordingCountdown.run { phase in
+                            self.countdown = phase
+                            // The locked frame is valid until a topology change cancels this run.
+                            self.countdownOverlay.show(phase: phase, on: display.frame)
+                            self.overlay.showRecordingControls()
+                        }
+                    },
+                    hideCountdown: {
+                        self.countdownOverlay.hide()
+                        self.countdown = nil
+                    },
+                    startRecording: {
+                        _ = try self.currentRecordingDisplay()
+                        if self.cameraEnabled { await self.camera.start() }
+                        try Task.checkCancellation()
+                        let currentDisplay = try self.currentRecordingDisplay()
+                        try self.requireCameraIfEnabled()
+                        try await self.engine.start(displayID: currentDisplay.id, camera: self.camera,
+                            overlayRect: self.overlay.normalizedCameraRect, shape: .circle,
+                            microphone: self.microphoneEnabled, systemAudio: self.systemAudioEnabled,
+                            cameraEnabled: self.cameraEnabled)
+                    })
                 if Task.isCancelled { await self.engine.stop(); return }
                 _ = try self.currentRecordingDisplay()
                 try self.requireCameraIfEnabled()
@@ -397,15 +408,14 @@ final class AppModel: ObservableObject {
         if engine.state == .stopping { return }
         let pendingStart = startTask
         pendingStart?.cancel()
-        if pendingStart != nil && startedCameraForRecording,
-           engine.state != .recording && engine.state != .stopping {
+        if engine.state != .recording {
             camera.stop()
-            overlay.hideCamera()
         }
         countdownOverlay.hide()
         countdown = nil
         if let pendingStart { await pendingStart.value }
         await engine.stop()
+        camera.stop()
         overlay.hideRecordingControls()
         if engine.state == .idle { releaseDisplayLock() }
         showStudio()
@@ -438,6 +448,23 @@ final class AppModel: ObservableObject {
         await stopRecording()
         while engine.state == .stopping { try? await Task.sleep(for: .milliseconds(100)) }
         shutdown()
+    }
+}
+
+/// Keeps permission prompts and the entire visible countdown ahead of hardware startup.
+@MainActor
+enum RecordingCameraStartup {
+    static func run(preparePermissions: () async throws -> Void,
+                    countdown: () async throws -> Void,
+                    hideCountdown: () -> Void,
+                    startRecording: () async throws -> Void) async throws {
+        try Task.checkCancellation()
+        try await preparePermissions()
+        try Task.checkCancellation()
+        try await countdown()
+        hideCountdown()
+        try Task.checkCancellation()
+        try await startRecording()
     }
 }
 
