@@ -27,6 +27,7 @@ struct StudioView: View {
                 Text("Horus").font(.system(size: 14, weight: .semibold))
                 Spacer()
                 Text(model.statusText).font(.system(size: 12)).monospacedDigit()
+                    .lineLimit(1)
                     .foregroundStyle(engine.state == .recording ? StudioTheme.accent : StudioTheme.muted)
             }
             .contentShape(Rectangle())
@@ -72,16 +73,22 @@ struct StudioView: View {
             .buttonStyle(.plain)
             .disabled(engine.state == .stopping || model.availableDisplays.isEmpty || (model.cameraEnabled && (camera.isStarting || model.updatingCamera) && !model.isBusy) || (model.updatingAudio && !model.isBusy))
             .keyboardShortcut("r", modifiers: [.command, .shift])
-            if let url = model.savedURL {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(StudioTheme.ink)
-                    Text("Saved to Downloads").font(.system(size: 12))
-                    Spacer()
-                    Button("Open") { NSWorkspace.shared.open(url) }.buttonStyle(.link)
-                    Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: { Image(systemName: "folder") }
-                        .buttonStyle(.plain).help("Show in Finder")
+            // Keep the same space before and after a recording is saved so the
+            // preview and controls retain their geometry. Empty means no actions.
+            ZStack {
+                if let url = model.savedURL {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(StudioTheme.ink)
+                        Text("Saved to Downloads").font(.system(size: 12))
+                        Spacer()
+                        Button("Open") { NSWorkspace.shared.open(url) }.buttonStyle(.link)
+                        Button { NSWorkspace.shared.activateFileViewerSelecting([url]) } label: { Image(systemName: "folder") }
+                            .buttonStyle(.plain).help("Show in Finder")
+                    }
                 }
             }
+            .frame(maxWidth: .infinity)
+            .frame(height: 20)
         }
         .padding(22)
         .frame(width: StudioWindowPolicy.contentSize.width, height: StudioWindowPolicy.contentSize.height)
