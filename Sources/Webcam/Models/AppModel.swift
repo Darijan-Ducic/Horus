@@ -357,6 +357,13 @@ final class AppModel: ObservableObject {
                         try Task.checkCancellation()
                         _ = try self.currentRecordingDisplay()
                     },
+                    prepareCamera: {
+                        _ = try self.currentRecordingDisplay()
+                        if self.cameraEnabled { await self.camera.start() }
+                        try Task.checkCancellation()
+                        _ = try self.currentRecordingDisplay()
+                        try self.requireCameraIfEnabled()
+                    },
                     countdown: {
                         try await self.recordingCountdown.run { phase in
                             self.countdown = phase
@@ -370,8 +377,6 @@ final class AppModel: ObservableObject {
                         self.countdown = nil
                     },
                     startRecording: {
-                        _ = try self.currentRecordingDisplay()
-                        if self.cameraEnabled { await self.camera.start() }
                         try Task.checkCancellation()
                         let currentDisplay = try self.currentRecordingDisplay()
                         try self.requireCameraIfEnabled()
@@ -452,18 +457,24 @@ final class AppModel: ObservableObject {
     }
 }
 
-/// Keeps permission prompts and the entire visible countdown ahead of hardware startup.
+/// Warms the camera during the countdown; recording waits for both to finish.
 @MainActor
 enum RecordingCameraStartup {
     static func run(preparePermissions: () async throws -> Void,
+                    prepareCamera: @MainActor () async throws -> Void,
                     countdown: () async throws -> Void,
                     hideCountdown: () -> Void,
                     startRecording: () async throws -> Void) async throws {
         try Task.checkCancellation()
         try await preparePermissions()
         try Task.checkCancellation()
+        var countdownHidden = false
+        defer { if !countdownHidden { hideCountdown() } }
+        async let cameraReady: Void = prepareCamera()
         try await countdown()
+        try await cameraReady
         hideCountdown()
+        countdownHidden = true
         try Task.checkCancellation()
         try await startRecording()
     }
