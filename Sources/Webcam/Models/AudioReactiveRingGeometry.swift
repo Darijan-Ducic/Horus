@@ -4,12 +4,12 @@ import Foundation
 /// Shared vector artwork for the native preview and the recorded camera composite.
 /// Stroke its open radial marks with rounded black caps, leaving the camera unobstructed.
 enum AudioReactiveRingGeometry {
-    /// Preserves the existing transparent panel around the normal 220-point face.
-    static let padding: CGFloat = 22
+    /// Leaves room for the doubled speaking strokes around the normal 220-point face.
+    static let padding: CGFloat = 39
     static let referenceDiameter: CGFloat = 220
     static let strokeWidth: CGFloat = 0.82
-    /// Centerline reach: 5.5-point gap plus the longest possible 16-point stroke.
-    static let maximumOutset: CGFloat = 21.5
+    /// Centerline reach: 5.5-point gap plus the longest possible 32-point stroke.
+    static let maximumOutset: CGFloat = 37.5
 
     private static let gap: CGFloat = 5.5
     private static let restingLength: CGFloat = 0.42
@@ -70,8 +70,9 @@ enum AudioReactiveRingGeometry {
                 let middle = (sin(spoke.angle * 7 + phaseB + 1.4) + 1) / 2
                 let detail = (sin(spoke.angle * 13 + phaseC + 0.8) + 1) / 2
                 let envelope = 0.46 * broad + 0.31 * middle + 0.17 * detail + 0.06 * spoke.texture
+                let speakingLength = 2 * (3 + 13 * pow(envelope, 1.35))
                 length = CGFloat(Double(restingLength)
-                    + activity * (3 + 13 * pow(envelope, 1.35) - Double(restingLength))) * scale
+                    + activity * (speakingLength - Double(restingLength))) * scale
             }
             path.move(to: point(spoke.direction, outset: gap * scale))
             path.addLine(to: point(spoke.direction, outset: gap * scale + length))

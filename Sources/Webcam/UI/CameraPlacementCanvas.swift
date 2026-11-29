@@ -183,15 +183,17 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             ringAnimator.updateVisibility()
         }
 
-        private var previewInset: CGFloat { 24 * bounds.width / max(1, displayFrame.width) }
+        private var previewInset: CGFloat {
+            CameraPlacementGeometry.defaultOuterInset * bounds.width / max(1, displayFrame.width)
+        }
 
         private func updateGeometry() {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            let desktopFrame = OverlayGeometry.frame(size: panelSize, anchor: anchor, within: displayFrame)
+            let desktopFrame = CameraPlacementGeometry.frame(size: panelSize, anchor: anchor, within: displayFrame)
             let diameter = desktopFrame.width * bounds.width / max(1, displayFrame.width)
-            let frame = OverlayGeometry.frame(size: CGSize(width: diameter, height: diameter),
-                anchor: anchor, within: bounds, inset: previewInset)
+            let frame = CameraPlacementGeometry.frame(size: CGSize(width: diameter, height: diameter),
+                anchor: anchor, within: bounds, outerInset: previewInset)
             bubbleLayer.frame = frame
             let local = CGRect(origin: .zero, size: frame.size)
             contentLayer.frame = local
@@ -257,7 +259,7 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             self.drag = drag
             guard drag.crossedThreshold, !drag.cancelled else { return }
             let proposed = drag.frame.offsetBy(dx: dx, dy: dy)
-            let candidate = OverlayGeometry.anchor(for: proposed, within: bounds, inset: previewInset)
+            let candidate = CameraPlacementGeometry.anchor(for: proposed, within: bounds, outerInset: previewInset)
             anchor = candidate
             updateGeometry()
             onMove?(candidate)

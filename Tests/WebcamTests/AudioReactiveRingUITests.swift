@@ -53,10 +53,10 @@ final class AudioReactiveRingUITests: XCTestCase {
 
     func testFloatingPreviewKeeps220PointFaceAndDetachesOnHide() {
         let session = AVCaptureSession()
-        let view = FloatingCameraView(frame: CGRect(x: 0, y: 0, width: 264, height: 264))
+        let view = FloatingCameraView(frame: CGRect(x: 0, y: 0, width: 298, height: 298))
         view.configure(session: session, effectState: CameraEffectState())
         view.layout()
-        XCTAssertEqual(view.contentLayer.frame, CGRect(x: 22, y: 22, width: 220, height: 220))
+        XCTAssertEqual(view.contentLayer.frame, CGRect(x: 39, y: 39, width: 220, height: 220))
         XCTAssertEqual(view.ringLayer.frame, view.bounds)
         XCTAssertTrue(view.ringLayer.superlayer === view.contentLayer.superlayer)
         XCTAssertTrue(view.contentLayer.mask === view.contentMask)
@@ -71,33 +71,52 @@ final class AudioReactiveRingUITests: XCTestCase {
 
     func testExpandedPanelOnlyHitsTheOriginalCircularFace() {
         let parent = NSView(frame: CGRect(x: 0, y: 0, width: 600, height: 500))
-        let view = CameraDragView(frame: CGRect(x: 37, y: 19, width: 264, height: 264))
+        let view = CameraDragView(frame: CGRect(x: 37, y: 19, width: 298, height: 298))
         parent.addSubview(view)
-        XCTAssertEqual(view.faceFrame, CGRect(x: 22, y: 22, width: 220, height: 220))
-        XCTAssertTrue(view.hitTest(CGPoint(x: 37 + 132, y: 19 + 132)) === view)
-        XCTAssertNil(view.hitTest(CGPoint(x: 37 + 10, y: 19 + 132)))
-        XCTAssertNil(view.hitTest(CGPoint(x: 37 + 23, y: 19 + 23)))
+        XCTAssertEqual(view.faceFrame, CGRect(x: 39, y: 39, width: 220, height: 220))
+        XCTAssertTrue(view.hitTest(CGPoint(x: 37 + 149, y: 19 + 149)) === view)
+        XCTAssertNil(view.hitTest(CGPoint(x: 37 + 38, y: 19 + 149)))
+        XCTAssertNil(view.hitTest(CGPoint(x: 37 + 40, y: 19 + 40)))
         XCTAssertFalse(view.mouseDownCanMoveWindow)
         view.dismantle()
     }
 
-    func testExpandedPanelClampsItsFaceAt24PointDisplayInset() {
+    func testExpandedPanelClampsItsWholeArtworkInsideTheSelectedDisplay() {
         let display = CGRect(x: -1920, y: -200, width: 1920, height: 1080)
         for origin in [CGPoint(x: -5000, y: -4000), CGPoint(x: 5000, y: 4000)] {
             let face = CGRect(origin: origin, size: CGSize(width: 220, height: 220))
             let panel = AudioReactiveRingGeometry.outerFrame(for: face)
             let result = CameraDragView.clampedPanelFrame(panel, within: display)
-            let expected = OverlayGeometry.clampedFrame(face, within: display, inset: 24)
-            XCTAssertEqual(AudioReactiveRingGeometry.faceFrame(for: result), expected)
-            XCTAssertEqual(result.size, CGSize(width: 264, height: 264))
-            XCTAssertTrue(display.contains(result))
+            let expected = OverlayGeometry.clampedFrame(panel, within: display, inset: 1)
+            XCTAssertEqual(result, expected)
+            XCTAssertEqual(result.size, CGSize(width: 298, height: 298))
+            XCTAssertTrue(display.insetBy(dx: 1, dy: 1).contains(result))
+            let fittedFace = AudioReactiveRingGeometry.faceFrame(for: result)
+            let faceInset: CGFloat = origin.x < display.minX
+                ? fittedFace.minX - display.minX : display.maxX - fittedFace.maxX
+            XCTAssertEqual(faceInset, 40, accuracy: 0.000_001)
+        }
+    }
+
+    func testExpandedPanelShrinksAsAWholeOnDisplaysNarrowerThanItsPadding() {
+        for display in [CGRect(x: -79, y: -60, width: 79, height: 60),
+                        CGRect(x: -30, y: 100, width: 30, height: 300),
+                        CGRect(x: 10, y: -40, width: 300, height: 40)] {
+            let panel = CGRect(x: -5000, y: 5000, width: 298, height: 298)
+            let result = CameraDragView.clampedPanelFrame(panel, within: display)
+            let available = display.insetBy(dx: 1, dy: 1)
+            XCTAssertTrue(available.insetBy(dx: -0.000_001, dy: -0.000_001).contains(result))
+            XCTAssertEqual(result.width, min(available.width, available.height), accuracy: 0.000_001)
+            XCTAssertEqual(result.width, result.height, accuracy: 0.000_001)
+            XCTAssertGreaterThan(AudioReactiveRingGeometry.faceFrame(for: result).width, 0)
+            XCTAssertEqual(CameraDragView.clampedPanelFrame(result, within: display), result)
         }
     }
 
     func testDetachedPreviewDoesNotStartPolling() {
-        let view = NSView(frame: CGRect(x: 0, y: 0, width: 264, height: 264))
+        let view = NSView(frame: CGRect(x: 0, y: 0, width: 298, height: 298))
         let ring = AudioReactiveRingLayer()
-        ring.configure(around: CGRect(x: 22, y: 22, width: 220, height: 220), contentsScale: 2)
+        ring.configure(around: CGRect(x: 39, y: 39, width: 220, height: 220), contentsScale: 2)
         let animator = CameraRingAnimator(view: view, ringLayer: ring)
         let state = CameraEffectState()
         state.publish(CameraEffectFrame(level: 0.8, hostTime: 2))

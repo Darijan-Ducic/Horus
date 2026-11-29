@@ -14,7 +14,7 @@ final class CameraPlacementCanvasTests: XCTestCase {
         parent.addSubview(view)
         configure(view, anchor: CGPoint(x: 0.8, y: 0.2))
 
-        assertRect(view.bubbleFrame, equals: CGRect(x: 336.4, y: 46.6, width: 55, height: 55))
+        assertRect(view.bubbleFrame, equals: CGRect(x: 334, y: 49, width: 55, height: 55))
         let centerInParent = CGPoint(x: view.frame.minX + view.bubbleFrame.midX,
                                      y: view.frame.minY + view.bubbleFrame.midY)
         XCTAssertTrue(view.hitTest(centerInParent) === view)
@@ -62,9 +62,9 @@ final class CameraPlacementCanvasTests: XCTestCase {
         let start = center(original)
         view.mouseDown(with: event(.leftMouseDown, at: start))
         view.mouseDragged(with: event(.leftMouseDragged, at: start.applyingOffset(x: -2000)))
-        XCTAssertEqual(view.bubbleFrame.minX, 6, accuracy: 0.000_001)
+        XCTAssertEqual(view.bubbleFrame.minX, 10, accuracy: 0.000_001)
         view.mouseDragged(with: event(.leftMouseDragged, at: start.applyingOffset(x: 2000)))
-        XCTAssertEqual(view.bubbleFrame.maxX, view.bounds.maxX - 6, accuracy: 0.000_001)
+        XCTAssertEqual(view.bubbleFrame.maxX, view.bounds.maxX - 10, accuracy: 0.000_001)
         view.mouseDragged(with: event(.leftMouseDragged, at: start))
         assertRect(view.bubbleFrame, equals: original)
         view.mouseUp(with: event(.leftMouseUp, at: start))
@@ -128,7 +128,7 @@ final class CameraPlacementCanvasTests: XCTestCase {
         view.mouseDown(with: event(.leftMouseDown, at: start))
         view.mouseDragged(with: event(.leftMouseDragged, at: start.applyingOffset(x: 20)))
         let movedFrame = view.bubbleFrame
-        let movedAnchor = OverlayGeometry.anchor(for: movedFrame, within: view.bounds, inset: 6)
+        let movedAnchor = CameraPlacementGeometry.anchor(for: movedFrame, within: view.bounds, outerInset: 0.25)
         configure(view, anchor: movedAnchor, canMove: false, onMove: onMove, onActivate: onActivate)
         view.mouseDragged(with: event(.leftMouseDragged, at: start.applyingOffset(x: 60)))
         assertRect(view.bubbleFrame, equals: movedFrame)
@@ -219,7 +219,7 @@ final class CameraPlacementCanvasTests: XCTestCase {
         let start = center(view.bubbleFrame)
         view.mouseDown(with: event(.leftMouseDown, at: start))
         view.mouseDragged(with: event(.leftMouseDragged, at: start.applyingOffset(x: 20)))
-        let anchor = OverlayGeometry.anchor(for: view.bubbleFrame, within: view.bounds, inset: 6)
+        let anchor = CameraPlacementGeometry.anchor(for: view.bubbleFrame, within: view.bounds, outerInset: 0.25)
         configure(view, state: .disabled, anchor: anchor, onMove: onMove, onActivate: onActivate)
         configure(view, state: .inactive, anchor: anchor, onMove: onMove, onActivate: onActivate)
         view.mouseDragged(with: event(.leftMouseDragged, at: start.applyingOffset(x: 80)))
@@ -227,6 +227,31 @@ final class CameraPlacementCanvasTests: XCTestCase {
         XCTAssertEqual(moves, 1)
         XCTAssertEqual(activations, 0)
         view.dismantle()
+    }
+
+    func testCanvasMatchesTheDesktopFaceAndOuterArtworkAtCornersAndOnTinyDisplays() {
+        for display in [self.display,
+                        CGRect(x: -79, y: -60, width: 79, height: 60),
+                        CGRect(x: 10, y: -300, width: 60, height: 300)] {
+            let scale: CGFloat = display.width > 100 ? 0.25 : 2
+            let view = CameraPlacementCanvas.CanvasView(frame:
+                CGRect(x: 0, y: 0, width: display.width * scale, height: display.height * scale))
+            for anchor in [CGPoint.zero, CGPoint(x: 1, y: 0), CGPoint(x: 0, y: 1),
+                           CGPoint(x: 1, y: 1), CGPoint(x: 0.23, y: 0.67)] {
+                view.configure(session: AVCaptureSession(), cameraState: .inactive,
+                    displayFrame: display, panelSize: panelSize, anchor: anchor,
+                    canMove: true, onMove: { _ in }, onActivate: {})
+                let desktopFace = CameraPlacementGeometry.frame(size: panelSize, anchor: anchor, within: display)
+                let expected = CGRect(x: (desktopFace.minX - display.minX) * scale,
+                                      y: (desktopFace.minY - display.minY) * scale,
+                                      width: desktopFace.width * scale, height: desktopFace.height * scale)
+                assertRect(view.bubbleFrame, equals: expected)
+                let outer = AudioReactiveRingGeometry.outerFrame(for: view.bubbleFrame)
+                let available = view.bounds.insetBy(dx: scale, dy: scale)
+                XCTAssertTrue(available.insetBy(dx: -0.000_001, dy: -0.000_001).contains(outer))
+            }
+            view.dismantle()
+        }
     }
 
     private func makeView() -> CameraPlacementCanvas.CanvasView {

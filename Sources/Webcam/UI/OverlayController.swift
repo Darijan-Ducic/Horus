@@ -15,7 +15,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
     var normalizedCameraRect: CGRect {
         guard let display = model.selectedDisplay else { return .zero }
         // A hidden panel may still belong to the preceding recording's screen.
-        let frame = OverlayGeometry.frame(size: model.cameraPanelSize,
+        let frame = CameraPlacementGeometry.frame(size: model.cameraPanelSize,
             anchor: model.cameraPlacement, within: display.frame)
         return OverlayGeometry.normalizedRect(panelFrame: frame, displayFrame: display.frame)
     }
@@ -49,7 +49,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
     func moveCamera(to anchor: CGPoint) {
         guard let panel = cameraPanel, let display = model.selectedDisplay else { return }
         isConstraining = true
-        let faceFrame = OverlayGeometry.frame(size: model.cameraPanelSize, anchor: anchor, within: display.frame)
+        let faceFrame = CameraPlacementGeometry.frame(size: model.cameraPanelSize, anchor: anchor, within: display.frame)
         panel.setFrame(AudioReactiveRingGeometry.outerFrame(for: faceFrame), display: true)
         isConstraining = false
         panel.invalidateShadow()
@@ -147,9 +147,8 @@ final class CameraDragView: NSView {
     func dismantle() { cameraView.dismantle() }
 
     static func clampedPanelFrame(_ panelFrame: CGRect, within displayFrame: CGRect) -> CGRect {
-        let face = AudioReactiveRingGeometry.faceFrame(for: panelFrame)
-        return AudioReactiveRingGeometry.outerFrame(for:
-            OverlayGeometry.clampedFrame(face, within: displayFrame, inset: 24))
+        OverlayGeometry.clampedFrame(panelFrame, within: displayFrame,
+                                     inset: CameraPlacementGeometry.defaultOuterInset)
     }
 
     override var mouseDownCanMoveWindow: Bool { false }

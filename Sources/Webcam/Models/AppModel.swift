@@ -232,15 +232,15 @@ final class AppModel: ObservableObject {
             cameraPlacement = CGPoint(x: min(1, max(0, anchor.x)), y: min(1, max(0, anchor.y)))
             return
         }
-        let frame = OverlayGeometry.frame(size: cameraPanelSize, anchor: anchor, within: display.frame)
-        cameraPlacement = OverlayGeometry.anchor(for: frame, within: display.frame)
+        let frame = CameraPlacementGeometry.frame(size: cameraPanelSize, anchor: anchor, within: display.frame)
+        cameraPlacement = CameraPlacementGeometry.anchor(for: frame, within: display.frame)
         overlay.moveCamera(to: cameraPlacement)
         updateRecordedPlacement()
     }
 
     func cameraPanelDidMove(_ frame: CGRect) {
         guard canMoveCamera, let display = selectedDisplay else { return }
-        cameraPlacement = OverlayGeometry.anchor(for: frame, within: display.frame)
+        cameraPlacement = CameraPlacementGeometry.anchor(for: frame, within: display.frame)
         updateRecordedPlacement()
     }
 
