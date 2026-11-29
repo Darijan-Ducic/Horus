@@ -27,13 +27,14 @@ final class CameraRingRenderer {
             image = quietImage
         } else {
             context.clear(CGRect(x: 0, y: 0, width: width, height: height))
-            context.setFillColor(CGColor(gray: 0, alpha: 1))
-            context.setStrokeColor(CGColor(gray: 1, alpha: 1))
-            context.setLineWidth(1.3 * min(face.width, face.height) / AudioReactiveRingGeometry.referenceDiameter)
+            context.setStrokeColor(CGColor(gray: 0, alpha: 1))
+            context.setLineWidth(AudioReactiveRingGeometry.strokeWidth
+                * min(face.width, face.height) / AudioReactiveRingGeometry.referenceDiameter)
+            context.setLineCap(.round)
             context.setLineJoin(.round)
             context.addPath(AudioReactiveRingGeometry.path(around: localFace,
                 level: frame.level, hostTime: frame.hostTime))
-            context.drawPath(using: .eoFillStroke)
+            context.strokePath()
             guard let rendered = context.makeImage() else { return nil }
             image = rendered
             if frame.level == 0 { quietImage = rendered }

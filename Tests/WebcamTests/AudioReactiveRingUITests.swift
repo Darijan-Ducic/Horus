@@ -25,7 +25,9 @@ final class AudioReactiveRingUITests: XCTestCase {
         XCTAssertTrue(view.ringLayer.superlayer === view.layer)
         XCTAssertTrue(view.contentLayer.mask === view.contentMask)
         XCTAssertNil(view.ringLayer.mask)
-        XCTAssertEqual(view.ringLayer.fillRule, .evenOdd)
+        XCTAssertNil(view.ringLayer.fillColor)
+        XCTAssertEqual(view.ringLayer.strokeColor, NSColor.black.cgColor)
+        XCTAssertEqual(view.ringLayer.lineCap, .round)
         XCTAssertEqual(view.bubbleFrame, face)
         XCTAssertEqual(view.contentMask.path, mask)
         XCTAssertEqual(view.bubbleBorder.path, border)
@@ -33,7 +35,7 @@ final class AudioReactiveRingUITests: XCTestCase {
         XCTAssertEqual(view.previewLayer.frame, preview)
         XCTAssertFalse(view.needsDisplay)
         XCTAssertTrue(view.ringLayer.animationKeys()?.isEmpty ?? true)
-        XCTAssertEqual(view.ringLayer.lineWidth, 1.3 * face.width / 220, accuracy: 0.000_001)
+        XCTAssertEqual(view.ringLayer.lineWidth, 0.82 * face.width / 220, accuracy: 0.000_001)
         view.dismantle()
     }
 

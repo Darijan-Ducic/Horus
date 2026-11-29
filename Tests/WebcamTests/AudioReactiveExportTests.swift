@@ -48,14 +48,15 @@ final class AudioReactiveExportTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(quiet.count, 3)
             XCTAssertGreaterThanOrEqual(voice.count, 7)
             XCTAssertGreaterThanOrEqual(muted.count, 5)
-            let quietDensity = try meanBlackDensity(Array(quiet.suffix(3)))
+            let quietDensity = try meanInkDensity(Array(quiet.suffix(3)))
             // A synchronous mute can precede the queued phase marker by one video tick.
-            let voiceDensities = try voice.dropLast(2).suffix(5).map(annulusBlackDensity)
-            let mutedDensity = try meanBlackDensity(Array(muted.suffix(5)))
-            XCTAssertGreaterThan(try XCTUnwrap(voiceDensities.min()), quietDensity + 0.04,
-                                 "Every settled voice frame must contain a visibly larger black crown")
-            XCTAssertLessThanOrEqual(mutedDensity, quietDensity + 0.015,
-                                     "Saved frames must return to the neutral outline after Microphone Off")
+            let voiceDensities = try voice.dropLast(2).suffix(5).map(annulusInkDensity)
+            XCTAssertGreaterThan(try XCTUnwrap(voiceDensities.min()), quietDensity + 0.015,
+                                 "Every settled voice frame must lengthen the thin black lines beyond their quiet tips")
+            for frame in muted.suffix(5) {
+                XCTAssertLessThanOrEqual(try annulusInkDensity(frame), quietDensity + 0.004,
+                                         "Every settled saved frame must return to the neutral marks after Microphone Off")
+            }
             XCTAssertFalse(camera.isRunning)
             XCTAssertNotNil(camera.latestPixelBuffer())
         } catch {
@@ -90,9 +91,9 @@ final class AudioReactiveExportTests: XCTestCase {
             let system = frames.filter { hasMarker($0, voiceMarker) }
             XCTAssertGreaterThanOrEqual(quiet.count, 3)
             XCTAssertGreaterThanOrEqual(system.count, 5)
-            let quietDensity = try meanBlackDensity(Array(quiet.suffix(3)))
+            let quietDensity = try meanInkDensity(Array(quiet.suffix(3)))
             for frame in system.suffix(5) {
-                XCTAssertLessThanOrEqual(try annulusBlackDensity(frame), quietDensity + 0.015,
+                XCTAssertLessThanOrEqual(try annulusInkDensity(frame), quietDensity + 0.004,
                                          "A loud system-only tone must leave the saved camera ring neutral")
             }
             XCTAssertFalse(camera.isRunning)
@@ -129,7 +130,7 @@ final class AudioReactiveExportTests: XCTestCase {
             let hidden = frames.filter { hasMarker($0, offMarker) }
             XCTAssertGreaterThanOrEqual(visible.count, 3)
             XCTAssertGreaterThanOrEqual(hidden.count, 5)
-            XCTAssertGreaterThan(try meanBlackDensity(Array(visible.dropLast(2).suffix(3))), 0.04)
+            XCTAssertGreaterThan(try meanInkDensity(Array(visible.dropLast(2).suffix(3))), 0.015)
             for frame in hidden { try assertScreenOnly(frame) }
             XCTAssertNotNil(camera.latestPixelBuffer(), "Camera Off must gate a still-available camera frame")
             XCTAssertFalse(camera.isRunning)
@@ -208,31 +209,34 @@ final class AudioReactiveExportTests: XCTestCase {
         return (0..<3).allSatisfy { abs(Int(pixels[offset + $0]) - Int(color[$0])) <= 30 }
     }
 
-    private func meanBlackDensity(_ frames: [CVPixelBuffer]) throws -> Double {
+    private func meanInkDensity(_ frames: [CVPixelBuffer]) throws -> Double {
         XCTAssertFalse(frames.isEmpty)
         guard !frames.isEmpty else { return 0 }
-        return try frames.map(annulusBlackDensity).reduce(0, +) / Double(frames.count)
+        return try frames.map(annulusInkDensity).reduce(0, +) / Double(frames.count)
     }
 
-    /// Samples only outside the 192-pixel camera face, clear of its resting outline and white halo.
-    private func annulusBlackDensity(_ frame: CVPixelBuffer) throws -> Double {
+    /// Samples beyond the 192-pixel face's quiet line tips (radius 101.53), including a
+    /// compression margin. Integrated darkness preserves subpixel black strokes after
+    /// antialiasing/H.264 encoding; counting only near-black pixels would discard their ink.
+    private func annulusInkDensity(_ frame: CVPixelBuffer) throws -> Double {
         XCTAssertEqual(CVPixelBufferLockBaseAddress(frame, .readOnly), kCVReturnSuccess)
         defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
         let pixels = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).assumingMemoryBound(to: UInt8.self)
         let stride = CVPixelBufferGetBytesPerRow(frame)
-        var black = 0
+        var ink: Double = 0
         var total = 0
         for y in 77..<308 {
             for x in 204..<436 {
                 let distance = hypot(Double(x) + 0.5 - 320, Double(y) + 0.5 - 192)
-                guard distance >= 99, distance <= 113 else { continue }
+                guard distance >= 103, distance <= 114 else { continue }
                 let offset = (CVPixelBufferGetHeight(frame) - 1 - y) * stride + x * 4
-                if (0..<3).allSatisfy({ pixels[offset + $0] < 80 }) { black += 1 }
+                let luminance = (0..<3).map { Double(pixels[offset + $0]) }.reduce(0, +) / 3
+                ink += min(1, max(0, (205 - luminance) / 205))
                 total += 1
             }
         }
         XCTAssertGreaterThan(total, 1_000)
-        return Double(black) / Double(max(1, total))
+        return ink / Double(max(1, total))
     }
 
     private func assertScreenOnly(_ frame: CVPixelBuffer) throws {

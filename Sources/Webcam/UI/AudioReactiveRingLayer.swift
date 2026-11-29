@@ -8,9 +8,9 @@ final class AudioReactiveRingLayer: CAShapeLayer {
 
     override init() {
         super.init()
-        fillRule = .evenOdd
-        fillColor = NSColor.black.cgColor
-        strokeColor = NSColor.white.cgColor
+        fillColor = nil
+        strokeColor = NSColor.black.cgColor
+        lineCap = .round
         lineJoin = .round
         masksToBounds = false
     }
@@ -25,7 +25,8 @@ final class AudioReactiveRingLayer: CAShapeLayer {
         self.frame = outer
         self.contentsScale = contentsScale
         faceRect = frame.offsetBy(dx: -outer.minX, dy: -outer.minY)
-        lineWidth = 1.3 * min(frame.width, frame.height) / 220
+        lineWidth = AudioReactiveRingGeometry.strokeWidth
+            * min(frame.width, frame.height) / AudioReactiveRingGeometry.referenceDiameter
         updatePath()
         CATransaction.commit()
     }
