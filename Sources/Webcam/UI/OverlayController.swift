@@ -33,6 +33,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
             let content = CameraDragView(frame: .zero)
             content.movementBounds = { [weak model = self.model] in model?.selectedDisplay?.frame }
             content.canMove = { [weak model = self.model] in model?.canMoveCamera == true }
+            content.onResize = { [weak model = self.model] in model?.resizeCamera(to: $0) }
             panel.contentView = content
             cameraPanel = panel
         }
@@ -47,6 +48,7 @@ final class OverlayController: NSObject, NSWindowDelegate {
     }
 
     func moveCamera(to anchor: CGPoint) {
+        (cameraPanel?.contentView as? CameraDragView)?.movementContextDidChange()
         guard let panel = cameraPanel, let display = model.selectedDisplay else { return }
         isConstraining = true
         let faceFrame = CameraPlacementGeometry.frame(size: model.cameraPanelSize, anchor: anchor, within: display.frame)
@@ -115,9 +117,21 @@ final class OverlayController: NSObject, NSWindowDelegate {
 final class CameraDragView: NSView {
     var movementBounds: (() -> CGRect?)?
     var canMove: (() -> Bool)?
+    var onResize: ((CGRect) -> Void)?
     let cameraView = FloatingCameraView(frame: .zero)
-    private var dragOrigin: CGPoint?
-    private var initialFrame: CGRect?
+    private struct Drag {
+        let region: CameraResizeGeometry.Region
+        let pointer: CGPoint
+        let panelFrame: CGRect
+        let faceFrame: CGRect
+        let displayFrame: CGRect
+    }
+    private var drag: Drag?
+    private var cancelledUntilMouseUp = false
+    private var isSuspended = false
+    private var isDismantled = false
+    private var hoverTrackingArea: NSTrackingArea?
+    private static let borderWidth: CGFloat = 5
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -126,7 +140,7 @@ final class CameraDragView: NSView {
         addSubview(cameraView)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("Camera. Drag to move.")
+        setAccessibilityLabel("Camera. Drag to move. Drag the border to resize.")
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -136,15 +150,28 @@ final class CameraDragView: NSView {
     override func layout() {
         super.layout()
         cameraView.frame = bounds
+        movementContextDidChange()
+        window?.invalidateCursorRects(for: self)
     }
 
     func configure(session: AVCaptureSession, effectState: CameraEffectState) {
+        guard !isDismantled else { return }
+        isSuspended = false
+        movementContextDidChange()
         cameraView.configure(session: session, effectState: effectState)
     }
 
     func updateEffectsVisibility() { cameraView.updateEffectsVisibility() }
-    func suspend() { cameraView.suspend() }
-    func dismantle() { cameraView.dismantle() }
+    func suspend() {
+        cancelDrag()
+        isSuspended = true
+        cameraView.suspend()
+    }
+    func dismantle() {
+        cancelDrag()
+        isDismantled = true
+        cameraView.dismantle()
+    }
 
     static func clampedPanelFrame(_ panelFrame: CGRect, within displayFrame: CGRect) -> CGRect {
         OverlayGeometry.clampedFrame(panelFrame, within: displayFrame,
@@ -153,30 +180,113 @@ final class CameraDragView: NSView {
 
     override var mouseDownCanMoveWindow: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isSuspended, !isDismantled else { return nil }
         let local = convert(point, from: superview)
-        let face = faceFrame
-        let radius = min(face.width, face.height) / 2
-        guard radius > 0, hypot(local.x - face.midX, local.y - face.midY) <= radius else { return nil }
+        guard CameraResizeGeometry.region(at: local, face: faceFrame,
+                                          edgeWidth: Self.borderWidth) != nil else { return nil }
         return self
     }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        cancelDrag()
+        window?.acceptsMouseMovedEvents = true
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+        let tracking = NSTrackingArea(rect: bounds,
+            options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+            owner: self, userInfo: nil)
+        addTrackingArea(tracking)
+        hoverTrackingArea = tracking
+    }
+
+    /// The pointer and starting artwork stay in screen coordinates as the panel changes size.
+    @discardableResult
+    func beginDrag(at pointer: CGPoint) -> Bool {
+        guard !isSuspended, !isDismantled, !cancelledUntilMouseUp, drag == nil,
+              canMove?() == true, let window, let display = movementBounds?(),
+              pointer.x.isFinite, pointer.y.isFinite else { return false }
+        let face = window.convertToScreen(convert(faceFrame, to: nil))
+        guard let region = CameraResizeGeometry.region(at: pointer, face: face,
+                                                       edgeWidth: Self.borderWidth) else { return false }
+        drag = Drag(region: region, pointer: pointer, panelFrame: window.frame,
+                    faceFrame: face, displayFrame: display)
+        return true
+    }
+
+    func continueDrag(at pointer: CGPoint) {
+        movementContextDidChange()
+        guard let drag, let window else { return }
+        guard pointer.x.isFinite, pointer.y.isFinite else { cancelDrag(); return }
+        switch drag.region {
+        case .move:
+            let proposed = drag.panelFrame.offsetBy(dx: pointer.x - drag.pointer.x,
+                                                     dy: pointer.y - drag.pointer.y)
+            // Clamp before setting the frame so no intermediate frame enters another screen.
+            window.setFrame(Self.clampedPanelFrame(proposed, within: drag.displayFrame), display: true)
+        case .resize:
+            let face = CameraResizeGeometry.resizedFace(drag.faceFrame, from: drag.pointer,
+                                                        to: pointer, within: drag.displayFrame)
+            guard !face.isEmpty else { return }
+            onResize?(face)
+        }
+    }
+
+    func endDrag() {
+        drag = nil
+        cancelledUntilMouseUp = false
+    }
+
+    /// A resize's own panel/layout updates keep the same physical display and must not cancel it.
+    func movementContextDidChange() {
+        guard let drag else { return }
+        guard !isSuspended, !isDismantled, canMove?() == true, window != nil,
+              movementBounds?() == drag.displayFrame else { cancelDrag(); return }
+    }
+
+    private func cancelDrag() {
+        if drag != nil { cancelledUntilMouseUp = true }
+        drag = nil
+    }
+
     override func mouseDown(with event: NSEvent) {
-        guard canMove?() == true, let window else { return }
-        dragOrigin = NSEvent.mouseLocation
-        initialFrame = window.frame
+        beginDrag(at: NSEvent.mouseLocation)
+        updateCursor(at: NSEvent.mouseLocation)
     }
     override func mouseDragged(with event: NSEvent) {
-        guard canMove?() == true, let window, let dragOrigin, let initialFrame,
-              let bounds = movementBounds?() else { return }
-        let pointer = NSEvent.mouseLocation
-        let proposed = initialFrame.offsetBy(dx: pointer.x - dragOrigin.x, dy: pointer.y - dragOrigin.y)
-        // Clamp before setting the frame so no intermediate drag frame enters another screen.
-        window.setFrame(Self.clampedPanelFrame(proposed, within: bounds), display: true)
+        continueDrag(at: NSEvent.mouseLocation)
+        updateCursor(at: NSEvent.mouseLocation)
     }
     override func mouseUp(with event: NSEvent) {
-        dragOrigin = nil
-        initialFrame = nil
+        endDrag()
+        updateCursor(at: NSEvent.mouseLocation)
     }
-    override func resetCursorRects() { addCursorRect(faceFrame, cursor: .openHand) }
+    override func mouseEntered(with event: NSEvent) { updateCursor(at: NSEvent.mouseLocation) }
+    override func mouseMoved(with event: NSEvent) { updateCursor(at: NSEvent.mouseLocation) }
+    override func cursorUpdate(with event: NSEvent) { updateCursor(at: NSEvent.mouseLocation) }
+    override func mouseExited(with event: NSEvent) {
+        if drag == nil { NSCursor.arrow.set() }
+    }
+    private func updateCursor(at pointer: CGPoint) {
+        movementContextDidChange()
+        guard !isSuspended, !isDismantled, canMove?() == true, let window else {
+            NSCursor.arrow.set()
+            return
+        }
+        if let drag {
+            if drag.region == .move { NSCursor.closedHand.set() }
+            else {
+                CameraResizeCursor.cursor(at: drag.pointer, face: drag.faceFrame,
+                                          edgeWidth: Self.borderWidth).set()
+            }
+            return
+        }
+        let local = convert(window.convertPoint(fromScreen: pointer), from: nil)
+        CameraResizeCursor.cursor(at: local, face: faceFrame, edgeWidth: Self.borderWidth).set()
+    }
     override func accessibilityFrame() -> NSRect {
         guard let window else { return .zero }
         return window.convertToScreen(convert(faceFrame, to: nil))

@@ -47,6 +47,89 @@ final class CameraCompositeTests: XCTestCase {
         assertColor(frames.last, x: 40, y: 135, equals: green)
     }
 
+    func testLiveBorderResizeReachesBothLimitsAndReturnsToTheOriginalSavedCircle() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let display = CGRect(x: 0, y: 0, width: 960, height: 640)
+        let initial = CGRect(x: 370, y: 210, width: 220, height: 220)
+        let start = CGPoint(x: initial.maxX, y: initial.midY)
+        let small = CameraResizeGeometry.resizedFace(initial, from: start,
+            to: CGPoint(x: start.x - 50, y: start.y), within: display)
+        let large = CameraResizeGeometry.resizedFace(initial, from: start,
+            to: CGPoint(x: start.x + 70, y: start.y), within: display)
+        let faces = [initial, small, large, initial]
+        let colors: [[UInt8]] = [blue, green, [180, 180, 180, 255], [180, 20, 180, 255]]
+        let screens = try colors.map { color in
+            try makeFrame(width: 960, height: 640) { _ in color }
+        }
+        let camera = CameraService()
+        let cameraFrame = try makeFrame(width: 192, height: 192) { _ in self.red }
+        let recorder = try MovieRecorder(width: 960, height: 640, camera: camera,
+            rect: OverlayGeometry.normalizedRect(panelFrame: initial, displayFrame: display),
+            shape: .circle, microphone: false, systemAudio: false, outputDirectory: directory,
+            cameraFrameProvider: { cameraFrame }, cameraEffectState: CameraEffectState())
+        recorder.acceptScreenFrame(screens[0])
+        recorder.begin()
+        do {
+            for index in faces.indices {
+                let before = await recorder.videoFrameCountForTesting()
+                recorder.updateOverlay(rect: OverlayGeometry.normalizedRect(panelFrame: faces[index],
+                    displayFrame: display), shape: .circle)
+                recorder.acceptScreenFrame(screens[index])
+                let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+                while await recorder.videoFrameCountForTesting() < before + 10 {
+                    guard ContinuousClock.now < deadline else { throw CancellationError() }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+            }
+            recorder.pause()
+            let url = try await recorder.finish().get()
+            let asset = AVURLAsset(url: url)
+            let tracks = try await asset.loadTracks(withMediaType: .video)
+            let track = try XCTUnwrap(tracks.first)
+            let descriptions = try await track.load(.formatDescriptions)
+            XCTAssertEqual(CMFormatDescriptionGetMediaSubType(try XCTUnwrap(descriptions.first)), kCMVideoCodecType_H264)
+            let reader = try AVAssetReader(asset: asset)
+            defer { reader.cancelReading() }
+            let output = AVAssetReaderTrackOutput(track: track,
+                outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            reader.add(output)
+            XCTAssertTrue(reader.startReading())
+            var phases = Array(repeating: [CVPixelBuffer](), count: colors.count)
+            while let sample = output.copyNextSampleBuffer(), let frame = CMSampleBufferGetImageBuffer(sample) {
+                for index in colors.indices where matches(frame, x: 20, y: 600, color: colors[index]) {
+                    phases[index].append(frame)
+                }
+            }
+            XCTAssertEqual(reader.status, .completed)
+            for index in faces.indices {
+                XCTAssertGreaterThanOrEqual(phases[index].count, 5)
+                for frame in phases[index].suffix(3) {
+                    assertColor(frame, x: 480, y: 320, equals: red)
+                    assertColor(frame, x: 570, y: 320, equals: index == 1 ? colors[index] : red)
+                    assertColor(frame, x: 635, y: 320, equals: index == 2 ? red : colors[index])
+                    // A point inside the target square but outside its circle stays screen-only.
+                    let corner = Int(faces[index].width * 0.45)
+                    assertColor(frame, x: 480 + corner, y: 320 + corner, equals: colors[index])
+                }
+            }
+            XCTAssertNil(recorder.warningMessage)
+            XCTAssertFalse(camera.isRunning)
+        } catch {
+            await recorder.cancel()
+            throw error
+        }
+    }
+
+    private func matches(_ frame: CVPixelBuffer, x: Int, y: Int, color: [UInt8]) -> Bool {
+        guard CVPixelBufferLockBaseAddress(frame, .readOnly) == kCVReturnSuccess else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(frame) else { return false }
+        let offset = (CVPixelBufferGetHeight(frame) - 1 - y) * CVPixelBufferGetBytesPerRow(frame) + x * 4
+        let pixels = base.assumingMemoryBound(to: UInt8.self)
+        return (0..<3).allSatisfy { abs(Int(pixels[offset + $0]) - Int(color[$0])) <= 30 }
+    }
+
     private func record(camera: CVPixelBuffer, shape: CameraShape, moveTo: CGRect? = nil,
                         in directory: URL) async throws -> URL {
         let background = try makeFrame(width: 320, height: 180) { _ in self.blue }

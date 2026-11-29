@@ -254,6 +254,229 @@ final class CameraPlacementCanvasTests: XCTestCase {
         }
     }
 
+    func testInvisibleEdgeBandResizesAndAnInnerDragKeepsMovingAcrossTheBorder() {
+        let view = makeView()
+        var moves = 0
+        var resizes: [CGRect] = []
+        configure(view, anchor: CGPoint(x: 0.5, y: 0.5), onMove: { _ in moves += 1 },
+                  onResize: { resizes.append($0) })
+        let original = view.bubbleFrame
+        let edge = CGPoint(x: original.maxX - 1, y: original.midY)
+        let justOutside = CGPoint(x: original.maxX + 2, y: original.midY)
+        XCTAssertTrue(view.hitTest(justOutside) === view)
+        XCTAssertNil(view.hitTest(CGPoint(x: original.maxX + 4, y: original.midY)))
+        view.mouseDown(with: event(.leftMouseDown, at: edge))
+        view.mouseDragged(with: event(.leftMouseDragged, at: edge.applyingOffset(x: 8)))
+        XCTAssertEqual(resizes.count, 1)
+        XCTAssertEqual(resizes.first?.width ?? 0, 284, accuracy: 0.000_001)
+        XCTAssertEqual(view.bubbleFrame.width, 71, accuracy: 0.000_001)
+        XCTAssertEqual(view.bubbleFrame.midX, original.midX, accuracy: 0.000_001)
+        XCTAssertEqual(view.bubbleFrame.midY, original.midY, accuracy: 0.000_001)
+        XCTAssertEqual(moves, 0)
+        view.mouseUp(with: event(.leftMouseUp, at: edge.applyingOffset(x: 8)))
+
+        let resized = view.bubbleFrame
+        let inner = CGPoint(x: resized.maxX - 4, y: resized.midY)
+        view.mouseDown(with: event(.leftMouseDown, at: inner))
+        view.mouseDragged(with: event(.leftMouseDragged, at: inner.applyingOffset(x: 30)))
+        XCTAssertEqual(moves, 1)
+        XCTAssertEqual(resizes.count, 1)
+        XCTAssertEqual(view.bubbleFrame.width, resized.width, accuracy: 0.000_001)
+        XCTAssertEqual(view.bubbleFrame.minX, resized.minX + 30, accuracy: 0.000_001)
+        view.mouseUp(with: event(.leftMouseUp, at: inner.applyingOffset(x: 30)))
+        view.dismantle()
+    }
+
+    func testBorderClickNeverActivatesAndResizeModeStaysLatchedInsideCircle() {
+        let view = makeView()
+        var activations = 0
+        var moves = 0
+        var resizes: [CGRect] = []
+        configure(view, anchor: CGPoint(x: 0.5, y: 0.5), onMove: { _ in moves += 1 },
+                  onActivate: { activations += 1 }, onResize: { resizes.append($0) })
+        let edge = CGPoint(x: view.bubbleFrame.maxX, y: view.bubbleFrame.midY)
+        view.mouseDown(with: event(.leftMouseDown, at: edge))
+        view.mouseUp(with: event(.leftMouseUp, at: edge))
+        XCTAssertEqual(activations, 0)
+        view.mouseDown(with: event(.leftMouseDown, at: edge))
+        view.mouseDragged(with: event(.leftMouseDragged, at: edge.applyingOffset(x: -6)))
+        XCTAssertEqual(resizes.last?.width ?? 0, 172, accuracy: 0.000_001)
+        XCTAssertEqual(moves, 0)
+        view.mouseUp(with: event(.leftMouseUp, at: edge.applyingOffset(x: -6)))
+        XCTAssertEqual(activations, 0)
+        let inner = center(view.bubbleFrame)
+        view.mouseDown(with: event(.leftMouseDown, at: inner))
+        view.mouseUp(with: event(.leftMouseUp, at: inner))
+        XCTAssertEqual(activations, 1)
+        view.dismantle()
+    }
+
+    func testResizeLimitsAndDirectionReversalUseTheInitialFace() {
+        let view = makeView()
+        var resizes: [CGRect] = []
+        configure(view, anchor: CGPoint(x: 0.5, y: 0.5), onResize: { resizes.append($0) })
+        let original = view.bubbleFrame
+        let edge = CGPoint(x: original.maxX, y: original.midY)
+        view.mouseDown(with: event(.leftMouseDown, at: edge))
+        view.mouseDragged(with: event(.leftMouseDragged, at: edge.applyingOffset(x: 1000)))
+        XCTAssertEqual(resizes.last?.width ?? 0, 360, accuracy: 0.000_001)
+        view.mouseDragged(with: event(.leftMouseDragged, at: edge.applyingOffset(x: -1000)))
+        XCTAssertEqual(resizes.last?.width ?? 0, 120, accuracy: 0.000_001)
+        view.mouseDragged(with: event(.leftMouseDragged, at: edge))
+        XCTAssertEqual(resizes.last?.width ?? 0, 220, accuracy: 0.000_001)
+        assertRect(view.bubbleFrame, equals: original)
+        view.mouseUp(with: event(.leftMouseUp, at: edge))
+        assertRect(view.bubbleFrame, equals: original)
+        XCTAssertTrue(view.bubbleLayer.animationKeys()?.isEmpty ?? true)
+        view.dismantle()
+    }
+
+    func testResizeCallbackUsesGlobalDisplayCoordinatesWithOffsetViewAndBounds() {
+        let parent = NSView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let view = CameraPlacementCanvas.CanvasView(frame: CGRect(x: 37, y: 22, width: 480, height: 270))
+        parent.addSubview(view)
+        view.bounds.origin = CGPoint(x: 13, y: -17)
+        let session = AVCaptureSession()
+        let anchor = CGPoint(x: 0.35, y: 0.45)
+        var resizes: [CGRect] = []
+        configure(view, session: session, anchor: anchor, onResize: { resizes.append($0) })
+        let original = CameraPlacementGeometry.frame(size: panelSize, anchor: anchor, within: display)
+        let radius = view.bubbleFrame.width / 2
+        let edge = CGPoint(x: view.bubbleFrame.midX + radius / sqrt(2),
+                           y: view.bubbleFrame.midY + radius / sqrt(2))
+        let end = edge.applyingOffset(x: 4.25, y: 3.75)
+        view.mouseDown(with: event(.leftMouseDown, at: view.convert(edge, to: nil)))
+        view.mouseDragged(with: event(.leftMouseDragged, at: view.convert(end, to: nil)))
+        let expectedDiameter: CGFloat = 220 + 2 * (17 + 15) / sqrt(2)
+        let expected = CGRect(x: original.midX - expectedDiameter / 2,
+                              y: original.midY - expectedDiameter / 2,
+                              width: expectedDiameter, height: expectedDiameter)
+        XCTAssertEqual(resizes.count, 1)
+        if let resized = resizes.first { assertRect(resized, equals: expected) }
+        XCTAssertEqual(view.bubbleFrame.minX, view.bounds.minX + (expected.minX - display.minX) / 4,
+                       accuracy: 0.000_001)
+        XCTAssertEqual(view.bubbleFrame.minY, view.bounds.minY + (expected.minY - display.minY) / 4,
+                       accuracy: 0.000_001)
+        view.mouseUp(with: event(.leftMouseUp, at: view.convert(end, to: nil)))
+        XCTAssertFalse(session.isRunning)
+        XCTAssertTrue(session.inputs.isEmpty)
+        view.dismantle()
+    }
+
+    func testOwnConfigureUpdatesAndStaleEchoKeepAnActiveResizeStable() {
+        let view = makeView()
+        let session = AVCaptureSession()
+        let anchor = CGPoint(x: 0.5, y: 0.5)
+        var resizes: [CGRect] = []
+        let onResize: (CGRect) -> Void = { resizes.append($0) }
+        configure(view, session: session, anchor: anchor, onResize: onResize)
+        let original = view.bubbleFrame
+        let edge = CGPoint(x: original.maxX, y: original.midY)
+        view.mouseDown(with: event(.leftMouseDown, at: edge))
+        view.mouseDragged(with: event(.leftMouseDragged, at: edge.applyingOffset(x: 8)))
+        let first = resizes.last!
+        let firstAnchor = CameraPlacementGeometry.anchor(for: first, within: display)
+        configure(view, session: session, anchor: firstAnchor, size: first.size, onResize: onResize)
+        view.layout()
+        view.mouseDragged(with: event(.leftMouseDragged, at: edge.applyingOffset(x: 12)))
+        XCTAssertEqual(resizes.count, 2)
+        XCTAssertEqual(resizes.last?.width ?? 0, 316, accuracy: 0.000_001)
+        let resized = view.bubbleFrame
+        // SwiftUI can deliver an older model value while a newer drag event is already drawn.
+        configure(view, session: session, anchor: firstAnchor, size: first.size, onResize: onResize)
+        assertRect(view.bubbleFrame, equals: resized)
+        view.mouseUp(with: event(.leftMouseUp, at: edge.applyingOffset(x: 12)))
+        assertRect(view.bubbleFrame, equals: resized)
+        view.mouseDown(with: event(.leftMouseDown,
+                                  at: CGPoint(x: resized.maxX, y: resized.midY)))
+        view.mouseDragged(with: event(.leftMouseDragged,
+                                     at: CGPoint(x: resized.maxX - 4, y: resized.midY)))
+        XCTAssertEqual(resizes.last?.width ?? 0, 284, accuracy: 0.000_001)
+        view.mouseUp(with: event(.leftMouseUp,
+                                at: CGPoint(x: resized.maxX - 4, y: resized.midY)))
+        XCTAssertFalse(session.isRunning)
+        view.dismantle()
+    }
+
+    func testResizeCancellationStaysLatchedUntilMouseUp() {
+        enum Cancellation {
+            case cameraOff, movementDisabled, displayChanged, layoutChanged, boundsOriginChanged
+            case hidden, detached, dismantled
+        }
+        for cancellation in [Cancellation.cameraOff, .movementDisabled, .displayChanged, .layoutChanged,
+                             .boundsOriginChanged, .hidden, .detached, .dismantled] {
+            let view = makeView()
+            var resizes: [CGRect] = []
+            var activations = 0
+            let onResize: (CGRect) -> Void = { resizes.append($0) }
+            let onActivate = { activations += 1 }
+            configure(view, anchor: CGPoint(x: 0.5, y: 0.5), onActivate: onActivate, onResize: onResize)
+            let edge = CGPoint(x: view.bubbleFrame.maxX, y: view.bubbleFrame.midY)
+            view.mouseDown(with: event(.leftMouseDown, at: edge))
+            view.mouseDragged(with: event(.leftMouseDragged, at: edge.applyingOffset(x: 4)))
+            let face = resizes.last!
+            let anchor = CameraPlacementGeometry.anchor(for: face, within: display)
+            switch cancellation {
+            case .cameraOff:
+                configure(view, state: .disabled, anchor: anchor, size: face.size, onResize: onResize)
+            case .movementDisabled:
+                configure(view, anchor: anchor, canMove: false, size: face.size, onResize: onResize)
+            case .displayChanged:
+                view.configure(session: AVCaptureSession(), cameraState: .inactive,
+                    displayFrame: display.offsetBy(dx: 20, dy: 30), panelSize: face.size, anchor: anchor,
+                    canMove: true, onMove: { _ in }, onActivate: onActivate, onResize: onResize)
+            case .layoutChanged:
+                view.frame.size = CGSize(width: 640, height: 360)
+                view.layout()
+            case .boundsOriginChanged:
+                view.bounds.origin = CGPoint(x: 13, y: -17)
+                view.layout()
+            case .hidden:
+                view.viewDidHide()
+            case .detached:
+                view.viewDidMoveToWindow()
+            case .dismantled:
+                view.dismantle()
+            }
+            configure(view, anchor: anchor, size: face.size, onActivate: onActivate, onResize: onResize)
+            view.mouseDragged(with: event(.leftMouseDragged, at: edge.applyingOffset(x: 8)))
+            view.mouseUp(with: event(.leftMouseUp, at: edge))
+            XCTAssertEqual(resizes.count, 1, "Cancellation: \(cancellation)")
+            XCTAssertEqual(activations, 0)
+            let newEdge = CGPoint(x: view.bubbleFrame.maxX, y: view.bubbleFrame.midY)
+            view.mouseDown(with: event(.leftMouseDown, at: view.convert(newEdge, to: nil)))
+            view.mouseDragged(with: event(.leftMouseDragged,
+                                         at: view.convert(newEdge.applyingOffset(x: 4), to: nil)))
+            view.mouseUp(with: event(.leftMouseUp,
+                                    at: view.convert(newEdge.applyingOffset(x: 4), to: nil)))
+            XCTAssertEqual(resizes.count, 2, "Cancellation: \(cancellation)")
+            view.dismantle()
+        }
+    }
+
+    func testAccessibilitySizeActionsUseResizeCallbackWithoutActivatingOrStartingCapture() {
+        let view = makeView()
+        let session = AVCaptureSession()
+        var resizes: [CGRect] = []
+        var activations = 0
+        configure(view, session: session, anchor: CGPoint(x: 0.5, y: 0.5),
+                  onActivate: { activations += 1 }, onResize: { resizes.append($0) })
+        XCTAssertEqual(view.accessibilityCustomActions()?.map(\.name),
+                       ["Enable camera", "Increase camera size", "Decrease camera size"])
+        XCTAssertTrue(view.accessibilityPerformIncrement())
+        XCTAssertEqual(resizes.last?.width ?? 0, 240, accuracy: 0.000_001)
+        XCTAssertTrue(view.accessibilityPerformDecrement())
+        XCTAssertEqual(resizes.last?.width ?? 0, 220, accuracy: 0.000_001)
+        XCTAssertEqual(activations, 0)
+        XCTAssertFalse(session.isRunning)
+        configure(view, session: session, canMove: false, onResize: { resizes.append($0) })
+        XCTAssertFalse(view.accessibilityPerformIncrement())
+        configure(view, session: session, state: .disabled, onResize: { resizes.append($0) })
+        XCTAssertFalse(view.accessibilityPerformDecrement())
+        view.dismantle()
+        XCTAssertFalse(view.accessibilityPerformIncrement())
+    }
+
     private func makeView() -> CameraPlacementCanvas.CanvasView {
         CameraPlacementCanvas.CanvasView(frame: CGRect(x: 0, y: 0, width: 480, height: 270))
     }
@@ -262,11 +485,13 @@ final class CameraPlacementCanvasTests: XCTestCase {
                            session: AVCaptureSession = AVCaptureSession(),
                            state: CameraPlacementCanvas.CameraState = .inactive,
                            anchor: CGPoint = CGPoint(x: 1, y: 0), canMove: Bool = true,
+                           size: CGSize? = nil,
                            onMove: @escaping (CGPoint) -> Void = { _ in },
-                           onActivate: @escaping () -> Void = {}) {
+                           onActivate: @escaping () -> Void = {},
+                           onResize: ((CGRect) -> Void)? = nil) {
         view.configure(session: session, cameraState: state, displayFrame: display,
-                       panelSize: panelSize, anchor: anchor, canMove: canMove,
-                       onMove: onMove, onActivate: onActivate)
+                       panelSize: size ?? panelSize, anchor: anchor, canMove: canMove,
+                       onMove: onMove, onActivate: onActivate, onResize: onResize)
     }
 
     private func event(_ type: NSEvent.EventType, at point: CGPoint) -> NSEvent {

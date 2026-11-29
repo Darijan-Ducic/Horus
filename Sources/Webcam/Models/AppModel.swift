@@ -7,7 +7,8 @@ import SwiftUI
 final class AppModel: ObservableObject {
     let camera = CameraService()
     let engine = RecordingEngine()
-    let cameraPanelSize = CGSize(width: 220, height: 220)
+    @Published private(set) var cameraDiameter: CGFloat = CameraResizeGeometry.defaultDiameter
+    var cameraPanelSize: CGSize { CGSize(width: cameraDiameter, height: cameraDiameter) }
     @Published private(set) var availableDisplays: [CaptureDisplay] = []
     @Published private(set) var selectedDisplay: CaptureDisplay?
     @Published private(set) var cameraPlacement = CGPoint(x: 1, y: 0)
@@ -241,6 +242,23 @@ final class AppModel: ObservableObject {
     func cameraPanelDidMove(_ frame: CGRect) {
         guard canMoveCamera, let display = selectedDisplay else { return }
         cameraPlacement = CameraPlacementGeometry.anchor(for: frame, within: display.frame)
+        updateRecordedPlacement()
+    }
+
+    func resizeCamera(to frame: CGRect) {
+        guard canMoveCamera, frame.origin.x.isFinite, frame.origin.y.isFinite,
+              frame.width.isFinite, frame.height.isFinite,
+              frame.width > 0, frame.height > 0,
+              abs(frame.width - frame.height) < 0.001 else { return }
+        guard let display = selectedDisplay else {
+            cameraDiameter = CameraResizeGeometry.clampedDiameter(frame.width)
+            return
+        }
+        let fitted = CameraResizeGeometry.fittedFace(frame, within: display.frame)
+        guard !fitted.isEmpty else { return }
+        cameraDiameter = CameraResizeGeometry.clampedDiameter(fitted.width)
+        cameraPlacement = CameraPlacementGeometry.anchor(for: fitted, within: display.frame)
+        overlay.moveCamera(to: cameraPlacement)
         updateRecordedPlacement()
     }
 

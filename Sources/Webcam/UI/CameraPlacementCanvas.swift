@@ -16,13 +16,15 @@ struct CameraPlacementCanvas: NSViewRepresentable {
     let onMove: (CGPoint) -> Void
     let onActivate: () -> Void
     var effectState: CameraEffectState? = nil
+    var onResize: ((CGRect) -> Void)? = nil
 
     func makeNSView(context: Context) -> CanvasView { CanvasView(frame: .zero) }
 
     func updateNSView(_ view: CanvasView, context: Context) {
         view.configure(session: session, cameraState: cameraState, displayFrame: displayFrame,
                        panelSize: panelSize, anchor: anchor, canMove: canMove,
-                       onMove: onMove, onActivate: onActivate, effectState: effectState)
+                       onMove: onMove, onActivate: onActivate, effectState: effectState,
+                       onResize: onResize)
     }
 
     static func dismantleNSView(_ view: CanvasView, coordinator: ()) { view.dismantle() }
@@ -46,13 +48,22 @@ struct CameraPlacementCanvas: NSViewRepresentable {
         private var canMove = true
         private var onMove: ((CGPoint) -> Void)?
         private var onActivate: (() -> Void)?
-        private var lastLayoutSize = CGSize.zero
+        private var onResize: ((CGRect) -> Void)?
         private var drag: Drag?
+        private var hoverTrackingArea: NSTrackingArea?
+        private let resizeEdgeWidth: CGFloat = 3
         private lazy var ringAnimator = CameraRingAnimator(view: self, ringLayer: ringLayer)
 
         private struct Drag {
+            let region: CameraResizeGeometry.Region
             let pointer: CGPoint
             let frame: CGRect
+            let displayFrame: CGRect
+            let previewBounds: CGRect
+            let previewScale: CGFloat
+            let worldPointer: CGPoint
+            let worldFace: CGRect
+            var latestFace: CGRect
             var crossedThreshold = false
             var cancelled = false
         }
@@ -114,8 +125,10 @@ struct CameraPlacementCanvas: NSViewRepresentable {
         func configure(session: AVCaptureSession, cameraState: CameraState, displayFrame: CGRect,
                        panelSize: CGSize, anchor: CGPoint, canMove: Bool,
                        onMove: @escaping (CGPoint) -> Void, onActivate: @escaping () -> Void,
-                       effectState: CameraEffectState? = nil) {
-            if !canMove || cameraState == .disabled || self.displayFrame != displayFrame || self.panelSize != panelSize {
+                       effectState: CameraEffectState? = nil,
+                       onResize: ((CGRect) -> Void)? = nil) {
+            if !canMove || cameraState == .disabled || self.displayFrame != displayFrame
+                || (self.panelSize != panelSize && drag?.region != .resize) {
                 drag?.cancelled = true
             }
             self.cameraState = cameraState
@@ -125,6 +138,18 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             self.canMove = canMove
             self.onMove = onMove
             self.onActivate = onActivate
+            self.onResize = onResize
+            setAccessibilityCustomActions([
+                NSAccessibilityCustomAction(name: "Enable camera") { [weak self] in
+                    self?.activateIfInactive() ?? false
+                },
+                NSAccessibilityCustomAction(name: "Increase camera size") { [weak self] in
+                    self?.accessibilityPerformIncrement() ?? false
+                },
+                NSAccessibilityCustomAction(name: "Decrease camera size") { [weak self] in
+                    self?.accessibilityPerformDecrement() ?? false
+                }
+            ])
             bubbleLayer.isHidden = cameraState == .disabled
             ringLayer.isHidden = cameraState == .disabled
             setAccessibilityElement(cameraState != .disabled)
@@ -149,6 +174,9 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             ringAnimator.dismantle()
             onMove = nil
             onActivate = nil
+            onResize = nil
+            if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+            hoverTrackingArea = nil
         }
 
         override func draw(_ dirtyRect: NSRect) {
@@ -158,8 +186,7 @@ struct CameraPlacementCanvas: NSViewRepresentable {
 
         override func layout() {
             super.layout()
-            if lastLayoutSize != bounds.size { drag?.cancelled = true }
-            lastLayoutSize = bounds.size
+            if let drag, drag.previewBounds != bounds { self.drag?.cancelled = true }
             updateGeometry()
         }
 
@@ -170,11 +197,14 @@ struct CameraPlacementCanvas: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            if let window { window.acceptsMouseMovedEvents = true }
+            else { drag?.cancelled = true }
             ringAnimator.windowDidChange()
         }
 
         override func viewDidHide() {
             super.viewDidHide()
+            drag?.cancelled = true
             ringAnimator.updateVisibility()
         }
 
@@ -187,13 +217,29 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             CameraPlacementGeometry.defaultOuterInset * bounds.width / max(1, displayFrame.width)
         }
 
+        private var previewScale: CGFloat { bounds.width / max(1, displayFrame.width) }
+
+        private func previewFrame(for desktopFrame: CGRect) -> CGRect {
+            CGRect(x: bounds.minX + (desktopFrame.minX - displayFrame.minX) * previewScale,
+                   y: bounds.minY + (desktopFrame.minY - displayFrame.minY) * previewScale,
+                   width: desktopFrame.width * previewScale, height: desktopFrame.height * previewScale)
+        }
+
+        private var desktopFace: CGRect {
+            if let drag, drag.region == .resize, !drag.cancelled { return drag.latestFace }
+            return CameraPlacementGeometry.frame(size: panelSize, anchor: anchor, within: displayFrame)
+        }
+
+        private func applyResizedFace(_ face: CGRect) {
+            panelSize = face.size
+            anchor = CameraPlacementGeometry.anchor(for: face, within: displayFrame)
+            updateGeometry()
+        }
+
         private func updateGeometry() {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            let desktopFrame = CameraPlacementGeometry.frame(size: panelSize, anchor: anchor, within: displayFrame)
-            let diameter = desktopFrame.width * bounds.width / max(1, displayFrame.width)
-            let frame = CameraPlacementGeometry.frame(size: CGSize(width: diameter, height: diameter),
-                anchor: anchor, within: bounds, outerInset: previewInset)
+            let frame = previewFrame(for: desktopFace)
             bubbleLayer.frame = frame
             let local = CGRect(origin: .zero, size: frame.size)
             contentLayer.frame = local
@@ -237,14 +283,31 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             return radius > 0 && hypot(point.x - bubbleFrame.midX, point.y - bubbleFrame.midY) <= radius
         }
 
+        private func region(at point: CGPoint) -> CameraResizeGeometry.Region? {
+            guard cameraState != .disabled else { return nil }
+            if canMove, onResize != nil {
+                return CameraResizeGeometry.region(at: point, face: bubbleFrame, edgeWidth: resizeEdgeWidth)
+            }
+            return containsBubble(point) ? .move : nil
+        }
+
         override func hitTest(_ point: NSPoint) -> NSView? {
-            containsBubble(convert(point, from: superview)) ? self : nil
+            region(at: convert(point, from: superview)) != nil ? self : nil
         }
 
         override func mouseDown(with event: NSEvent) {
             let point = convert(event.locationInWindow, from: nil)
-            guard containsBubble(point) else { drag = nil; return }
-            drag = Drag(pointer: point, frame: bubbleFrame)
+            guard let region = region(at: point), previewScale.isFinite, previewScale > 0 else {
+                drag = nil
+                return
+            }
+            let worldPointer = CGPoint(x: displayFrame.minX + (point.x - bounds.minX) / previewScale,
+                                       y: displayFrame.minY + (point.y - bounds.minY) / previewScale)
+            let face = desktopFace
+            drag = Drag(region: region, pointer: point, frame: bubbleFrame,
+                        displayFrame: displayFrame, previewBounds: bounds, previewScale: previewScale,
+                        worldPointer: worldPointer, worldFace: face, latestFace: face)
+            updateCursor(at: point)
         }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -254,10 +317,23 @@ struct CameraPlacementCanvas: NSViewRepresentable {
             let point = convert(event.locationInWindow, from: nil)
             let dx = point.x - drag.pointer.x
             let dy = point.y - drag.pointer.y
-            if hypot(dx, dy) >= 3 { drag.crossedThreshold = true }
-            if !canMove { drag.cancelled = true }
+            if drag.region == .resize || hypot(dx, dy) >= 3 { drag.crossedThreshold = true }
+            if !canMove || cameraState == .disabled || bounds != drag.previewBounds
+                || displayFrame != drag.displayFrame { drag.cancelled = true }
             self.drag = drag
             guard drag.crossedThreshold, !drag.cancelled else { return }
+            if drag.region == .resize {
+                guard let onResize else { self.drag?.cancelled = true; return }
+                let worldPointer = CGPoint(
+                    x: drag.displayFrame.minX + (point.x - drag.previewBounds.minX) / drag.previewScale,
+                    y: drag.displayFrame.minY + (point.y - drag.previewBounds.minY) / drag.previewScale)
+                let face = CameraResizeGeometry.resizedFace(drag.worldFace, from: drag.worldPointer,
+                                                            to: worldPointer, within: drag.displayFrame)
+                self.drag?.latestFace = face
+                applyResizedFace(face)
+                onResize(face)
+                return
+            }
             let proposed = drag.frame.offsetBy(dx: dx, dy: dy)
             let candidate = CameraPlacementGeometry.anchor(for: proposed, within: bounds, outerInset: previewInset)
             anchor = candidate
@@ -266,9 +342,15 @@ struct CameraPlacementCanvas: NSViewRepresentable {
         }
 
         override func mouseUp(with event: NSEvent) {
-            defer { drag = nil }
-            guard let drag, !drag.cancelled, !drag.crossedThreshold, cameraState == .inactive else { return }
             let point = convert(event.locationInWindow, from: nil)
+            let finishedDrag = drag
+            drag = nil
+            if let finishedDrag, !finishedDrag.cancelled, finishedDrag.region == .resize {
+                applyResizedFace(finishedDrag.latestFace)
+            }
+            updateCursor(at: point)
+            guard let drag = finishedDrag, drag.region == .move,
+                  !drag.cancelled, !drag.crossedThreshold, cameraState == .inactive else { return }
             guard hypot(point.x - drag.pointer.x, point.y - drag.pointer.y) < 3,
                   containsBubble(point) else { return }
             _ = activateIfInactive()
@@ -282,8 +364,57 @@ struct CameraPlacementCanvas: NSViewRepresentable {
 
         override func accessibilityPerformPress() -> Bool { activateIfInactive() }
 
+        override func accessibilityPerformIncrement() -> Bool { resizeAccessibly(by: 20) }
+        override func accessibilityPerformDecrement() -> Bool { resizeAccessibly(by: -20) }
+
+        private func resizeAccessibly(by delta: CGFloat) -> Bool {
+            guard cameraState != .disabled, canMove, drag == nil, let onResize else { return false }
+            let initial = desktopFace
+            let size = CameraResizeGeometry.clampedDiameter(initial.width + delta)
+            let face = CameraResizeGeometry.fittedFace(
+                CGRect(x: initial.midX - size / 2, y: initial.midY - size / 2, width: size, height: size),
+                within: displayFrame)
+            guard face != initial else { return false }
+            applyResizedFace(face)
+            onResize(face)
+            return true
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let hoverTrackingArea { removeTrackingArea(hoverTrackingArea) }
+            let area = NSTrackingArea(rect: .zero,
+                options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeAlways, .inVisibleRect],
+                owner: self, userInfo: nil)
+            hoverTrackingArea = area
+            addTrackingArea(area)
+        }
+
+        override func mouseEntered(with event: NSEvent) { updateCursor(for: event) }
+        override func mouseMoved(with event: NSEvent) { updateCursor(for: event) }
+        override func cursorUpdate(with event: NSEvent) { updateCursor(for: event) }
+        override func mouseExited(with event: NSEvent) {
+            if drag == nil { NSCursor.arrow.set() }
+        }
+
+        private func updateCursor(for event: NSEvent) {
+            updateCursor(at: convert(event.locationInWindow, from: nil))
+        }
+
+        private func updateCursor(at point: CGPoint) {
+            guard canMove, cameraState != .disabled else { NSCursor.arrow.set(); return }
+            if let drag, !drag.cancelled {
+                if drag.region == .resize {
+                    CameraResizeCursor.cursor(at: drag.pointer, face: drag.frame, edgeWidth: resizeEdgeWidth).set()
+                } else { NSCursor.closedHand.set() }
+            } else if onResize != nil {
+                CameraResizeCursor.cursor(at: point, face: bubbleFrame, edgeWidth: resizeEdgeWidth).set()
+            } else if containsBubble(point) { NSCursor.openHand.set() }
+            else { NSCursor.arrow.set() }
+        }
+
         override func resetCursorRects() {
-            if canMove && cameraState != .disabled { addCursorRect(bubbleFrame, cursor: .openHand) }
+            if let window { updateCursor(at: convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
         }
 
         override func accessibilityFrame() -> NSRect {

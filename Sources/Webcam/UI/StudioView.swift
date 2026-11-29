@@ -117,7 +117,8 @@ struct CameraPlacementView: View {
                 canMove: model.canMoveCamera,
                 onMove: { model.moveCamera(to: $0) },
                 onActivate: { model.activateCamera() },
-                effectState: model.engine.cameraEffect
+                effectState: model.engine.cameraEffect,
+                onResize: { model.resizeCamera(to: $0) }
             )
             .frame(width: geometry.size.width, height: geometry.size.height)
             .overlay(alignment: .topLeading) {
