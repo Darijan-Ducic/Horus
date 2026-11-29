@@ -5,6 +5,57 @@ import XCTest
 
 @MainActor
 final class AudioReactiveRingUITests: XCTestCase {
+    func testMicrophoneVisibilityRestoresQuietWhiteTicksAfterQuietAndLoudFrames() {
+        let ring = AudioReactiveRingLayer()
+        ring.configure(around: CGRect(x: 39, y: 39, width: 220, height: 220), contentsScale: 2)
+        let outerFrame = ring.frame
+        let strokeWidth = ring.lineWidth
+        XCTAssertTrue(ring.isHidden)
+        XCTAssertNil(ring.path)
+        XCTAssertEqual(ring.strokeColor, NSColor.white.cgColor)
+
+        ring.update(frame: .quiet)
+        let quietPath = ring.path
+        XCTAssertFalse(ring.isHidden)
+        XCTAssertNotNil(quietPath)
+
+        // These frames differ only in visibility: muted silence must disappear too.
+        ring.update(frame: .hidden)
+        XCTAssertTrue(ring.isHidden)
+        XCTAssertNil(ring.path)
+        ring.update(frame: .quiet)
+        XCTAssertFalse(ring.isHidden)
+        XCTAssertEqual(ring.path, quietPath)
+
+        ring.update(frame: CameraEffectFrame(level: 0.9, hostTime: 12.5))
+        XCTAssertFalse(ring.isHidden)
+        XCTAssertNotEqual(ring.path, quietPath)
+        ring.update(frame: .hidden)
+        XCTAssertTrue(ring.isHidden)
+        XCTAssertNil(ring.path)
+        ring.update(frame: .quiet)
+        XCTAssertFalse(ring.isHidden)
+        XCTAssertEqual(ring.path, quietPath)
+        XCTAssertEqual(ring.frame, outerFrame)
+        XCTAssertEqual(ring.lineWidth, strokeWidth)
+        XCTAssertTrue(ring.animationKeys()?.isEmpty ?? true)
+    }
+
+    func testHiddenFrameRemainsHiddenAfterCameraVisibilityAndGeometryUpdates() {
+        let ring = AudioReactiveRingLayer()
+        let face = CGRect(x: 39, y: 39, width: 220, height: 220)
+        ring.configure(around: face, contentsScale: 2)
+        ring.update(frame: .hidden)
+
+        // The canvas also sets layer visibility when its camera state changes.
+        ring.isHidden = false
+        ring.configure(around: face, contentsScale: 2)
+        ring.update(frame: .hidden)
+
+        XCTAssertTrue(ring.isHidden)
+        XCTAssertNil(ring.path)
+    }
+
     func testVoiceTickOnlyChangesRingPathOutsideTheCameraMask() {
         let view = CameraPlacementCanvas.CanvasView(frame: CGRect(x: 0, y: 0, width: 480, height: 270))
         view.configure(session: AVCaptureSession(), cameraState: .inactive,
@@ -16,6 +67,7 @@ final class AudioReactiveRingUITests: XCTestCase {
         let border = view.bubbleBorder.path
         let shadow = view.bubbleLayer.shadowPath
         let preview = view.previewLayer.frame
+        view.ringLayer.update(frame: .quiet)
         let quiet = view.ringLayer.path
         view.needsDisplay = false
 
@@ -26,7 +78,7 @@ final class AudioReactiveRingUITests: XCTestCase {
         XCTAssertTrue(view.contentLayer.mask === view.contentMask)
         XCTAssertNil(view.ringLayer.mask)
         XCTAssertNil(view.ringLayer.fillColor)
-        XCTAssertEqual(view.ringLayer.strokeColor, NSColor.black.cgColor)
+        XCTAssertEqual(view.ringLayer.strokeColor, NSColor.white.cgColor)
         XCTAssertEqual(view.ringLayer.lineCap, .round)
         XCTAssertEqual(view.bubbleFrame, face)
         XCTAssertEqual(view.contentMask.path, mask)
@@ -121,10 +173,17 @@ final class AudioReactiveRingUITests: XCTestCase {
         let animator = CameraRingAnimator(view: view, ringLayer: ring)
         let state = CameraEffectState()
         state.publish(CameraEffectFrame(level: 0.8, hostTime: 2))
+        ring.update(frame: state.snapshot())
+        XCTAssertFalse(ring.isHidden)
         animator.configure(effectState: state, enabled: true)
         animator.windowDidChange()
         XCTAssertFalse(animator.isPolling)
+        XCTAssertTrue(ring.isHidden)
+        XCTAssertNil(ring.path)
+        ring.update(frame: .quiet)
         animator.dismantle()
         XCTAssertFalse(animator.isPolling)
+        XCTAssertTrue(ring.isHidden)
+        XCTAssertNil(ring.path)
     }
 }

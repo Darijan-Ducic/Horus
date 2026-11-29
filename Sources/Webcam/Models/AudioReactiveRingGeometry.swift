@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 /// Shared vector artwork for the native preview and the recorded camera composite.
-/// Stroke its open radial marks with rounded black caps, leaving the camera unobstructed.
+/// Stroke its open radial marks with rounded white caps, leaving the camera unobstructed.
 enum AudioReactiveRingGeometry {
     /// Leaves room for the doubled speaking strokes around the normal 220-point face.
     static let padding: CGFloat = 39

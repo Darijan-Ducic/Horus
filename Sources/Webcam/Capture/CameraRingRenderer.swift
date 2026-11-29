@@ -8,6 +8,7 @@ final class CameraRingRenderer {
     private var quietImage: CGImage?
 
     func image(around face: CGRect, frame: CameraEffectFrame) -> CIImage? {
+        guard frame.isVisible else { return nil }
         let outer = AudioReactiveRingGeometry.outerFrame(for: face)
         guard !outer.isEmpty, outer.width.isFinite, outer.height.isFinite,
               outer.width <= 8192, outer.height <= 8192 else { return nil }
@@ -27,7 +28,7 @@ final class CameraRingRenderer {
             image = quietImage
         } else {
             context.clear(CGRect(x: 0, y: 0, width: width, height: height))
-            context.setStrokeColor(CGColor(gray: 0, alpha: 1))
+            context.setStrokeColor(CGColor(gray: 1, alpha: 1))
             context.setLineWidth(AudioReactiveRingGeometry.strokeWidth
                 * min(face.width, face.height) / AudioReactiveRingGeometry.referenceDiameter)
             context.setLineCap(.round)

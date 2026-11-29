@@ -4,15 +4,16 @@ import QuartzCore
 /// A vector sibling of the camera content; microphone ticks only replace its path.
 final class AudioReactiveRingLayer: CAShapeLayer {
     private var faceRect = CGRect.zero
-    private var effectFrame = CameraEffectFrame.quiet
+    private var effectFrame = CameraEffectFrame.hidden
 
     override init() {
         super.init()
         fillColor = nil
-        strokeColor = NSColor.black.cgColor
+        strokeColor = NSColor.white.cgColor
         lineCap = .round
         lineJoin = .round
         masksToBounds = false
+        isHidden = true
     }
 
     override init(layer: Any) { super.init(layer: layer) }
@@ -32,15 +33,20 @@ final class AudioReactiveRingLayer: CAShapeLayer {
     }
 
     func update(frame: CameraEffectFrame) {
-        guard frame.level != effectFrame.level || frame.hostTime != effectFrame.hostTime else { return }
+        guard frame != effectFrame || isHidden != !frame.isVisible else { return }
         effectFrame = frame
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        isHidden = !frame.isVisible
         updatePath()
         CATransaction.commit()
     }
 
     private func updatePath() {
+        guard effectFrame.isVisible else {
+            path = nil
+            return
+        }
         path = AudioReactiveRingGeometry.path(around: faceRect,
             level: effectFrame.level, hostTime: effectFrame.hostTime)
     }
@@ -92,11 +98,11 @@ final class CameraRingAnimator {
               window.isVisible, window.occlusionState.contains(.visible),
               !view.isHiddenOrHasHiddenAncestor else {
             stop()
-            ringLayer.update(frame: .quiet)
             return
         }
         updateRing()
         guard timer == nil else { return }
+        // Muted frames still need polling here so Mic On is detected without rebuilding the view.
         let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in self?.updateRing() }
         timer.tolerance = 0.004
         self.timer = timer
@@ -109,15 +115,15 @@ final class CameraRingAnimator {
         enabled = false
         windowObservers.forEach(NotificationCenter.default.removeObserver)
         windowObservers.removeAll()
-        ringLayer.update(frame: .quiet)
     }
 
     private func updateRing() {
-        ringLayer.update(frame: effectState?.snapshot() ?? .quiet)
+        ringLayer.update(frame: effectState?.snapshot() ?? .hidden)
     }
 
     private func stop() {
         timer?.invalidate()
         timer = nil
+        ringLayer.update(frame: .hidden)
     }
 }

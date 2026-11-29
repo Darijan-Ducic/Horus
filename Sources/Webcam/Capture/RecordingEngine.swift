@@ -332,6 +332,8 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private let audioEnableLock = NSLock()
     private var microphoneEnabled: Bool
     private var systemAudioEnabled: Bool
+    // Protected by audioEnableLock, alongside the microphone gate.
+    private var effectRunning = true
     private let cameraEnableLock = NSLock()
     private var cameraEnabled: Bool
     private var startClock: DispatchTime?
@@ -350,6 +352,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         self.cameraEnabled = cameraEnabled
         self.cameraEffectState = cameraEffectState
         cameraEffectState?.reset()
+        cameraEffectState?.setVisibilityEnabled(microphone && cameraEnabled)
         self.rect = Self.clamped(rect)
         self.shape = shape
         self.microphoneGain = AudioGain.clamped(microphoneGain)
@@ -405,6 +408,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         queue.async { [self] in
             guard !finishing else { return }
             active = true
+            updateEffectVisibility(running: true)
             startClock = .now()
             let clock = DispatchSource.makeTimerSource(queue: queue)
             clock.schedule(deadline: .now(), repeating: 1.0 / Double(VideoRecordingQuality.targetFPS),
@@ -457,7 +461,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         queue.async { [self] in
             microphoneGain = AudioGain.clamped(microphone)
             systemGain = AudioGain.clamped(system)
-            if microphoneGain == 0 { voiceEnvelope.reset(); cameraEffectState?.reset() }
+            if microphoneGain == 0 { voiceEnvelope.reset(); cameraEffectState?.publish(.quiet) }
         }
     }
 
@@ -466,9 +470,9 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         audioEnableLock.lock()
         microphoneEnabled = microphone
         systemAudioEnabled = systemAudio
+        cameraEffectState?.setVisibilityEnabled(effectRunning && microphone && cameraIsEnabled())
         audioEnableLock.unlock()
         if !microphone {
-            cameraEffectState?.reset()
             queue.async { [self] in voiceEnvelope.reset() }
         }
     }
@@ -478,10 +482,17 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
         cameraEnableLock.lock()
         cameraEnabled = enabled
         cameraEnableLock.unlock()
+        updateEffectVisibility()
         if !enabled {
-            cameraEffectState?.reset()
             queue.async { [self] in voiceEnvelope.reset() }
         }
+    }
+
+    private func updateEffectVisibility(running: Bool? = nil) {
+        audioEnableLock.lock()
+        defer { audioEnableLock.unlock() }
+        if let running { effectRunning = running }
+        cameraEffectState?.setVisibilityEnabled(effectRunning && microphoneEnabled && cameraIsEnabled())
     }
 
     private func cameraIsEnabled() -> Bool {
@@ -522,7 +533,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             appendMutedSilence(until: time)
         }
         active = false
-        cameraEffectState?.reset()
+        updateEffectVisibility(running: false)
         timer?.cancel()
         timer = nil
     }
@@ -536,7 +547,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                 timer = nil
                 stoppedCameraFrame = nil
                 writer.cancelWriting()
-                cameraEffectState?.reset()
+                updateEffectVisibility(running: false)
                 voiceEnvelope.reset()
                 try? FileManager.default.removeItem(at: temporaryURL)
                 cleanupScratchFiles()
@@ -553,6 +564,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
                     stoppedCameraFrame = cameraIsEnabled() ? cameraFrameProvider() : nil
                 }
                 active = false
+                updateEffectVisibility(running: false)
                 finishing = true
                 timer?.cancel()
                 timer = nil
@@ -681,7 +693,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             var effectFrame: CameraEffectFrame?
             if hasOverlay, shape == .circle, let cameraEffectState {
                 let frame = voiceEnvelope.frame(at: timestamp.seconds,
-                    microphoneEnabled: enabledGain(microphoneGain, microphone: true) > 0)
+                    microphoneEnabled: enabledGain(1, microphone: true) > 0)
                 effectFrame = frame
                 if active { cameraEffectState.publish(frame) }
             } else {
@@ -873,7 +885,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private func fail(_ error: Error) {
         guard firstFailure == nil, !finishing else { return }
         firstFailure = error
-        cameraEffectState?.reset()
+        updateEffectVisibility(running: false)
         active = false
         timer?.cancel()
         timer = nil

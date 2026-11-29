@@ -4,24 +4,38 @@ import Foundation
 struct CameraEffectFrame: Equatable, Sendable {
     let level: Double
     let hostTime: Double
+    let isVisible: Bool
 
-    init(level: Double, hostTime: Double) {
+    init(level: Double, hostTime: Double, isVisible: Bool = true) {
         self.level = level.isFinite ? min(1, max(0, level)) : 0
         self.hostTime = hostTime.isFinite ? max(0, hostTime) : 0
+        self.isVisible = isVisible
     }
 
     static let quiet = CameraEffectFrame(level: 0, hostTime: 0)
+    static let hidden = CameraEffectFrame(level: 0, hostTime: 0, isVisible: false)
 }
 
 /// A small transport box. Reading it never advances the writer-owned envelope.
 final class CameraEffectState: @unchecked Sendable {
     private let lock = NSLock()
-    private var frame = CameraEffectFrame.quiet
+    private var frame = CameraEffectFrame.hidden
+    private var visibilityEnabled = true
 
     func publish(_ frame: CameraEffectFrame) {
         lock.lock()
+        defer { lock.unlock() }
+        guard visibilityEnabled else { return }
         self.frame = frame
-        lock.unlock()
+    }
+
+    /// Off rejects a render that was prepared before the synchronous microphone gate changed.
+    func setVisibilityEnabled(_ enabled: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        if !enabled { frame = .hidden }
+        else if !visibilityEnabled || !frame.isVisible { frame = .quiet }
+        visibilityEnabled = enabled
     }
 
     func snapshot() -> CameraEffectFrame {
@@ -30,7 +44,11 @@ final class CameraEffectState: @unchecked Sendable {
         return frame
     }
 
-    func reset() { publish(.quiet) }
+    func reset() {
+        lock.lock()
+        frame = .hidden
+        lock.unlock()
+    }
 }
 
 /// Receives microphone RMS on the movie queue; no audio is captured or played here.
@@ -57,13 +75,13 @@ struct VoiceActivityEnvelope {
     }
 
     mutating func frame(at hostSeconds: Double, microphoneEnabled: Bool) -> CameraEffectFrame {
+        guard microphoneEnabled else {
+            reset()
+            return CameraEffectFrame(level: 0, hostTime: hostSeconds, isVisible: false)
+        }
         guard hostSeconds.isFinite, hostSeconds >= 0 else {
             reset()
             return .quiet
-        }
-        guard microphoneEnabled else {
-            reset()
-            return CameraEffectFrame(level: 0, hostTime: hostSeconds)
         }
         guard advancedTime.map({ hostSeconds >= $0 }) ?? true else {
             return CameraEffectFrame(level: 0, hostTime: hostSeconds)

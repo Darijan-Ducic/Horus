@@ -7,13 +7,15 @@ import XCTest
 @MainActor
 final class AudioReactiveExportTests: XCTestCase {
     private let cameraRect = CGRect(x: 0.35, y: 0.2, width: 0.3, height: 0.4)
-    private let background: [UInt8] = [205, 205, 205, 255]
+    // Strong contrast keeps subpixel quiet tips measurable after H.264 inter-frame encoding.
+    private let background: [UInt8] = [55, 55, 55, 255]
     private let cameraColor: [UInt8] = [45, 65, 95, 255]
     private let quietMarker: [UInt8] = [30, 30, 230, 255]
     private let voiceMarker: [UInt8] = [30, 230, 30, 255]
     private let offMarker: [UInt8] = [230, 30, 30, 255]
+    private let reenabledMarker: [UInt8] = [190, 30, 190, 255]
 
-    func testSavedRingRespondsToMicrophoneAndReturnsToNeutralImmediatelyWhenMuted() async throws {
+    func testSavedWhiteRingShowsQuietTipsReactsToVoiceDisappearsWhenMutedAndReturnsOnReenable() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let camera = CameraService()
@@ -26,6 +28,7 @@ final class AudioReactiveExportTests: XCTestCase {
         let quietScreen = try screenFrame(marker: quietMarker)
         let voiceScreen = try screenFrame(marker: voiceMarker)
         let offScreen = try screenFrame(marker: offMarker)
+        let reenabledScreen = try screenFrame(marker: reenabledMarker)
         recorder.acceptScreenFrame(quietScreen)
         recorder.begin()
         do {
@@ -35,27 +38,48 @@ final class AudioReactiveExportTests: XCTestCase {
             XCTAssertGreaterThan(speakingLevel, 0.6, "The captured microphone must drive the shared effect frame")
 
             recorder.setAudioEnabled(microphone: false, systemAudio: false)
-            XCTAssertEqual(state.snapshot().level, 0, "Mute must clear the desktop snapshot immediately")
+            XCTAssertEqual(state.snapshot(), .hidden, "Mute must hide the desktop ring immediately")
             recorder.acceptScreenFrame(offScreen)
             // Queued or newly supplied microphone buffers must stay neutral while the gate is Off.
             let mutedLevel = try await feedTone(to: recorder, state: state, microphone: true, packets: 14)
             XCTAssertEqual(mutedLevel, 0)
+            XCTAssertFalse(state.snapshot().isVisible)
+            recorder.setAudioEnabled(microphone: true, systemAudio: false)
+            XCTAssertEqual(state.snapshot(), .quiet, "Microphone On must immediately restore quiet tips")
+            recorder.acceptScreenFrame(reenabledScreen)
+            let reenabledLevel = try await feedTone(to: recorder, state: state, microphone: true,
+                                                    packets: 14, amplitude: 0)
+            XCTAssertEqual(reenabledLevel, 0, "Reenabling must not revive pre-mute speech")
+            XCTAssertTrue(state.snapshot().isVisible)
             recorder.pause()
             let frames = try await decodedFrames(recorder.finish().get())
             let quiet = frames.filter { hasMarker($0, quietMarker) }
             let voice = frames.filter { hasMarker($0, voiceMarker) }
             let muted = frames.filter { hasMarker($0, offMarker) }
+            let reenabled = frames.filter { hasMarker($0, reenabledMarker) }
             XCTAssertGreaterThanOrEqual(quiet.count, 3)
             XCTAssertGreaterThanOrEqual(voice.count, 7)
-            XCTAssertGreaterThanOrEqual(muted.count, 5)
-            let quietDensity = try meanInkDensity(Array(quiet.suffix(3)))
+            XCTAssertGreaterThanOrEqual(muted.count, 7)
+            XCTAssertGreaterThanOrEqual(reenabled.count, 5)
+            let quietDensity = try meanWhiteInkDensity(Array(quiet.suffix(3)))
+            for frame in quiet.suffix(3) {
+                XCTAssertGreaterThan(try whiteTipDensity(frame), 0.002,
+                                     "Microphone On with silence must retain visible white tips")
+            }
             // A synchronous mute can precede the queued phase marker by one video tick.
-            let voiceDensities = try voice.dropLast(2).suffix(5).map(annulusInkDensity)
+            let voiceDensities = try voice.dropLast(2).suffix(5).map(annulusWhiteInkDensity)
             XCTAssertGreaterThan(try XCTUnwrap(voiceDensities.min()), quietDensity + 0.015,
-                                 "Every settled voice frame must lengthen the thin black lines beyond their quiet tips")
-            for frame in muted.suffix(5) {
-                XCTAssertLessThanOrEqual(try annulusInkDensity(frame), quietDensity + 0.004,
-                                         "Every settled saved frame must return to the neutral marks after Microphone Off")
+                                 "Every settled voice frame must extend white strokes beyond their quiet tips")
+            // On can precede the queued next marker by a video tick, just as Off can.
+            for frame in muted.dropLast(2).suffix(5) {
+                XCTAssertLessThanOrEqual(try allRingWhiteDensity(frame), 0.0005,
+                                         "Microphone Off must remove all saved ticks, including quiet tips")
+                try assertCameraCenter(frame)
+            }
+            for frame in reenabled.suffix(5) {
+                XCTAssertGreaterThan(try whiteTipDensity(frame), 0.002,
+                                     "Microphone On must restore the saved white tips without new speech")
+                XCTAssertLessThanOrEqual(try annulusWhiteInkDensity(frame), quietDensity + 0.004)
             }
             XCTAssertFalse(camera.isRunning)
             XCTAssertNotNil(camera.latestPixelBuffer())
@@ -91,9 +115,10 @@ final class AudioReactiveExportTests: XCTestCase {
             let system = frames.filter { hasMarker($0, voiceMarker) }
             XCTAssertGreaterThanOrEqual(quiet.count, 3)
             XCTAssertGreaterThanOrEqual(system.count, 5)
-            let quietDensity = try meanInkDensity(Array(quiet.suffix(3)))
+            let quietDensity = try meanWhiteInkDensity(Array(quiet.suffix(3)))
             for frame in system.suffix(5) {
-                XCTAssertLessThanOrEqual(try annulusInkDensity(frame), quietDensity + 0.004,
+                XCTAssertGreaterThan(try whiteTipDensity(frame), 0.002)
+                XCTAssertLessThanOrEqual(try annulusWhiteInkDensity(frame), quietDensity + 0.004,
                                          "A loud system-only tone must leave the saved camera ring neutral")
             }
             XCTAssertFalse(camera.isRunning)
@@ -120,7 +145,7 @@ final class AudioReactiveExportTests: XCTestCase {
             let speakingLevel = try await feedTone(to: recorder, state: state, microphone: true, packets: 20)
             XCTAssertGreaterThan(speakingLevel, 0.6)
             recorder.setCameraEnabled(false)
-            XCTAssertEqual(state.snapshot().level, 0)
+            XCTAssertEqual(state.snapshot(), .hidden)
             recorder.acceptScreenFrame(offScreen)
             let hiddenLevel = try await feedTone(to: recorder, state: state, microphone: true, packets: 14)
             XCTAssertEqual(hiddenLevel, 0)
@@ -130,7 +155,7 @@ final class AudioReactiveExportTests: XCTestCase {
             let hidden = frames.filter { hasMarker($0, offMarker) }
             XCTAssertGreaterThanOrEqual(visible.count, 3)
             XCTAssertGreaterThanOrEqual(hidden.count, 5)
-            XCTAssertGreaterThan(try meanInkDensity(Array(visible.dropLast(2).suffix(3))), 0.015)
+            XCTAssertGreaterThan(try meanWhiteInkDensity(Array(visible.dropLast(2).suffix(3))), 0.015)
             for frame in hidden { try assertScreenOnly(frame) }
             XCTAssertNotNil(camera.latestPixelBuffer(), "Camera Off must gate a still-available camera frame")
             XCTAssertFalse(camera.isRunning)
@@ -160,7 +185,10 @@ final class AudioReactiveExportTests: XCTestCase {
         do {
             try await waitForVideoFrames(5, from: recorder)
             let frames = try await decodedFrames(recorder.finish().get())
-            try assertCameraCenter(XCTUnwrap(frames.last))
+            let finalFrame = try XCTUnwrap(frames.last)
+            try assertCameraCenter(finalFrame)
+            XCTAssertLessThanOrEqual(try allRingWhiteDensity(finalFrame), 0.0005,
+                                     "Starting with Microphone Off must omit every saved ring tick")
             XCTAssertNil(recorder.warningMessage)
         } catch {
             await recorder.cancel()
@@ -197,7 +225,9 @@ final class AudioReactiveExportTests: XCTestCase {
             _ = try await feedTone(to: recorder, state: state, microphone: true, packets: 10)
 
             await recorder.pausePreservingCamera()
-            XCTAssertEqual(state.snapshot(), .quiet, "Pausing must clear the desktop voice effect before hardware release")
+            XCTAssertEqual(state.snapshot(), .hidden, "Pausing must hide the desktop voice effect before hardware release")
+            recorder.setAudioEnabled(microphone: true, systemAudio: false)
+            XCTAssertEqual(state.snapshot(), .hidden, "An audio update must not reopen the stopped desktop effect")
             camera.stop()
             XCTAssertNil(camera.latestPixelBuffer(), "The final render must survive the service clearing its live image")
             if cameraOff { recorder.setCameraEnabled(false) }
@@ -214,10 +244,10 @@ final class AudioReactiveExportTests: XCTestCase {
                 try assertScreenOnly(finalFrame)
             } else {
                 try assertCameraCenter(finalFrame)
-                XCTAssertGreaterThan(try annulusInkDensity(finalFrame), 0.015,
+                XCTAssertGreaterThan(try annulusWhiteInkDensity(finalFrame), 0.015,
                     "The saved stop-time image must retain the microphone-driven ring as well as the camera")
             }
-            XCTAssertEqual(state.snapshot(), .quiet, "Inactive final draining must not leave a frozen live voice effect")
+            XCTAssertEqual(state.snapshot(), .hidden, "Inactive final draining must not leave a frozen live voice effect")
             XCTAssertNil(recorder.warningMessage)
             XCTAssertFalse(camera.isRunning)
         } catch {
@@ -235,7 +265,7 @@ final class AudioReactiveExportTests: XCTestCase {
 
     private func feedTone(to recorder: MovieRecorder, state: CameraEffectState,
                           microphone: Bool, packets: Int,
-                          supplySilentMicrophone: Bool = false) async throws -> Double {
+                          supplySilentMicrophone: Bool = false, amplitude: Float = 0.7) async throws -> Double {
         var largestLevel: Double = 0
         for _ in 0..<packets {
             let timestamp = CMClockGetTime(CMClockGetHostTimeClock())
@@ -244,7 +274,7 @@ final class AudioReactiveExportTests: XCTestCase {
                                                      microphone: true)
             }
             recorder.acceptAudioFrameForTesting(try audioFrame(at: timestamp,
-                channels: microphone ? 1 : 2), microphone: microphone)
+                channels: microphone ? 1 : 2, amplitude: amplitude), microphone: microphone)
             try await Task.sleep(for: .milliseconds(20))
             largestLevel = max(largestLevel, state.snapshot().level)
         }
@@ -295,10 +325,10 @@ final class AudioReactiveExportTests: XCTestCase {
         return (0..<3).allSatisfy { abs(Int(pixels[offset + $0]) - Int(color[$0])) <= 30 }
     }
 
-    private func meanInkDensity(_ frames: [CVPixelBuffer]) throws -> Double {
+    private func meanWhiteInkDensity(_ frames: [CVPixelBuffer]) throws -> Double {
         XCTAssertFalse(frames.isEmpty)
         guard !frames.isEmpty else { return 0 }
-        return try frames.map(annulusInkDensity).reduce(0, +) / Double(frames.count)
+        return try frames.map(annulusWhiteInkDensity).reduce(0, +) / Double(frames.count)
     }
 
     private func assertCameraCenter(_ frame: CVPixelBuffer) throws {
@@ -312,23 +342,37 @@ final class AudioReactiveExportTests: XCTestCase {
         }
     }
 
-    /// Samples beyond the 192-pixel face's quiet line tips (radius 101.53), including a
-    /// compression margin. Integrated darkness preserves subpixel black strokes after
-    /// antialiasing/H.264 encoding; counting only near-black pixels would discard their ink.
-    private func annulusInkDensity(_ frame: CVPixelBuffer) throws -> Double {
+    private func annulusWhiteInkDensity(_ frame: CVPixelBuffer) throws -> Double {
+        try whiteInkDensity(frame, innerRadius: 103, outerRadius: 126)
+    }
+
+    private func whiteTipDensity(_ frame: CVPixelBuffer) throws -> Double {
+        try whiteInkDensity(frame, innerRadius: 100, outerRadius: 103)
+    }
+
+    private func allRingWhiteDensity(_ frame: CVPixelBuffer) throws -> Double {
+        try whiteInkDensity(frame, innerRadius: 99, outerRadius: 131)
+    }
+
+    /// Measures light added above the gray screen, so black strokes cannot satisfy the test.
+    /// A small compression margin discards H.264 noise while preserving subpixel white tips.
+    private func whiteInkDensity(_ frame: CVPixelBuffer, innerRadius: Double,
+                                 outerRadius: Double) throws -> Double {
         XCTAssertEqual(CVPixelBufferLockBaseAddress(frame, .readOnly), kCVReturnSuccess)
         defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
         let pixels = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).assumingMemoryBound(to: UInt8.self)
         let stride = CVPixelBufferGetBytesPerRow(frame)
+        let noiseFloor = Double(background[0]) + 8
+        let whiteRange = 255 - noiseFloor
         var ink: Double = 0
         var total = 0
-        for y in 77..<308 {
-            for x in 204..<436 {
+        for y in 60..<324 {
+            for x in 188..<452 {
                 let distance = hypot(Double(x) + 0.5 - 320, Double(y) + 0.5 - 192)
-                guard distance >= 103, distance <= 114 else { continue }
+                guard distance >= innerRadius, distance <= outerRadius else { continue }
                 let offset = (CVPixelBufferGetHeight(frame) - 1 - y) * stride + x * 4
                 let luminance = (0..<3).map { Double(pixels[offset + $0]) }.reduce(0, +) / 3
-                ink += min(1, max(0, (205 - luminance) / 205))
+                ink += min(1, max(0, (luminance - noiseFloor) / whiteRange))
                 total += 1
             }
         }

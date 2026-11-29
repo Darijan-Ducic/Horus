@@ -1,0 +1,7 @@
+# Camera warmup and a white microphone ring
+
+Record hides Studio and prepares permissions, then begins camera preparation concurrently with the existing 1 → 2 → 3 → START sequence. The camera remains hidden during preparation. Start screen/audio recording only after both the full countdown and camera preparation complete. If preparation takes longer, retain START until it finishes. Camera Off skips camera work. Cancellation, permission/startup failure and Stop release the camera and never start a cancelled capture. Camera On at rest remains a preference without hardware access. This explicitly supersedes the earlier requirement to wait until after the countdown to open camera hardware.
+
+The Clean Signal strokes become white in both the native camera and saved MP4. Microphone On shows the short stationary strokes during silence and animates them with microphone speech. Microphone Off hides every stroke immediately; enabling it restores the quiet strokes and subsequent voice response. Mac Audio never controls this ring. A visible/hidden field distinguishes silence from Off, and a synchronized publication gate rejects stale frames after mute. Native and saved renderers consume the same state.
+
+Preserve circle geometry, resize/drag limits, cross-application desktop visibility, selected-screen locking and recording quality. Verify concurrent startup and cleanup using controlled asynchronous gates, native layer tests and decoded synthetic H.264 pixels. Native acceptance checks the final installed app; no test audio is played.

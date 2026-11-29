@@ -5,12 +5,45 @@ import XCTest
 final class CameraEffectStateTests: XCTestCase {
     func testSnapshotIsStableAndResetClearsPublishedFrame() {
         let state = CameraEffectState()
-        XCTAssertEqual(state.snapshot(), .quiet)
+        XCTAssertEqual(state.snapshot(), .hidden)
         let frame = CameraEffectFrame(level: 0.6, hostTime: 123)
         state.publish(frame)
         for _ in 0..<10 { XCTAssertEqual(state.snapshot(), frame) }
         state.reset()
+        XCTAssertEqual(state.snapshot(), .hidden)
+    }
+
+    func testVisibilityGateRejectsPreparedFramesAfterOffAndRestoresQuietTipsOn() {
+        let state = CameraEffectState()
+        let preparedFrame = CameraEffectFrame(level: 0.9, hostTime: 12)
+        state.setVisibilityEnabled(true)
         XCTAssertEqual(state.snapshot(), .quiet)
+        state.publish(preparedFrame)
+        state.setVisibilityEnabled(false)
+        XCTAssertEqual(state.snapshot(), .hidden)
+        state.publish(preparedFrame)
+        XCTAssertEqual(state.snapshot(), .hidden, "An in-flight render must not restore the ring after Off")
+        state.reset()
+        state.publish(preparedFrame)
+        XCTAssertEqual(state.snapshot(), .hidden, "Reset must not reopen a disabled publication gate")
+        state.setVisibilityEnabled(true)
+        XCTAssertEqual(state.snapshot(), .quiet)
+        state.publish(preparedFrame)
+        XCTAssertEqual(state.snapshot(), preparedFrame)
+    }
+
+    func testQuietAndHiddenAreDifferentEvenWithoutSpeech() {
+        XCTAssertTrue(CameraEffectFrame.quiet.isVisible)
+        XCTAssertFalse(CameraEffectFrame.hidden.isVisible)
+        XCTAssertNotEqual(CameraEffectFrame.quiet, .hidden)
+    }
+
+    func testRendererOmitsHiddenFrameEvenAfterCachingVisibleQuietTips() {
+        let renderer = CameraRingRenderer()
+        let face = CGRect(x: 50, y: 50, width: 192, height: 192)
+        XCTAssertNil(renderer.image(around: face, frame: .hidden))
+        XCTAssertNotNil(renderer.image(around: face, frame: .quiet))
+        XCTAssertNil(renderer.image(around: face, frame: .hidden))
     }
 
     func testFrameSanitizesInvalidAndOutOfRangeValues() {
@@ -56,8 +89,12 @@ final class CameraEffectStateTests: XCTestCase {
         var envelope = VoiceActivityEnvelope()
         envelope.ingest(rms: 1, at: 1)
         XCTAssertGreaterThan(envelope.frame(at: 1.1, microphoneEnabled: true).level, 0)
-        XCTAssertEqual(envelope.frame(at: 1.1, microphoneEnabled: false).level, 0)
-        XCTAssertEqual(envelope.frame(at: 1.2, microphoneEnabled: true).level, 0)
+        let muted = envelope.frame(at: 1.1, microphoneEnabled: false)
+        XCTAssertEqual(muted.level, 0)
+        XCTAssertFalse(muted.isVisible)
+        let reenabled = envelope.frame(at: 1.2, microphoneEnabled: true)
+        XCTAssertEqual(reenabled.level, 0)
+        XCTAssertTrue(reenabled.isVisible)
         envelope.ingest(rms: 1, at: 1.2)
         XCTAssertGreaterThan(envelope.frame(at: 1.24, microphoneEnabled: true).level, 0)
         envelope.reset()
