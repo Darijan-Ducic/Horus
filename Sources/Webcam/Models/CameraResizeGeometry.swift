@@ -8,7 +8,7 @@ enum CameraResizeGeometry {
         case resize
     }
 
-    static let minimumDiameter: CGFloat = 120
+    static let minimumDiameter: CGFloat = 150
     static let maximumDiameter: CGFloat = 360
     static let defaultDiameter: CGFloat = 220
 
@@ -49,7 +49,7 @@ enum CameraResizeGeometry {
         return fittedFace(proposed, within: displayFrame)
     }
 
-    /// Fits the complete scaled artwork, allowing very small displays to reduce the face below 120.
+    /// Fits the complete scaled artwork, allowing very small displays to reduce the face below the preferred minimum.
     static func fittedFace(_ proposedFace: CGRect, within displayFrame: CGRect) -> CGRect {
         guard let face = validFace(proposedFace), let display = validDisplay(displayFrame) else { return .zero }
         let diameter = clampedDiameter(face.width)

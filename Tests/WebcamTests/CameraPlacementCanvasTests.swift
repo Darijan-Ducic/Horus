@@ -321,7 +321,7 @@ final class CameraPlacementCanvasTests: XCTestCase {
         view.mouseDragged(with: event(.leftMouseDragged, at: edge.applyingOffset(x: 1000)))
         XCTAssertEqual(resizes.last?.width ?? 0, 360, accuracy: 0.000_001)
         view.mouseDragged(with: event(.leftMouseDragged, at: edge.applyingOffset(x: -1000)))
-        XCTAssertEqual(resizes.last?.width ?? 0, 120, accuracy: 0.000_001)
+        XCTAssertEqual(resizes.last?.width ?? 0, 150, accuracy: 0.000_001)
         view.mouseDragged(with: event(.leftMouseDragged, at: edge))
         XCTAssertEqual(resizes.last?.width ?? 0, 220, accuracy: 0.000_001)
         assertRect(view.bubbleFrame, equals: original)

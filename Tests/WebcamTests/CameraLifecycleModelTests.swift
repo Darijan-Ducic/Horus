@@ -56,7 +56,7 @@ final class CameraLifecycleModelTests: XCTestCase {
         model.resizeCamera(to: CGRect(x: displayFrame.midX - 60, y: displayFrame.midY - 60,
                                      width: 120, height: 120))
 
-        XCTAssertEqual(model.cameraDiameter, 120, accuracy: 0.000_001)
+        XCTAssertEqual(model.cameraDiameter, 150, accuracy: 0.000_001)
         XCTAssertTrue(model.cameraEnabled)
         XCTAssertFalse(model.updatingCamera)
         XCTAssertFalse(model.camera.isStarting)

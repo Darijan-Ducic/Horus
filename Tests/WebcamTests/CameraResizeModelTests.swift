@@ -10,14 +10,15 @@ final class CameraResizeModelTests: XCTestCase {
         defer { model.shutdown() }
         let display = try XCTUnwrap(model.selectedDisplay)
         XCTAssertEqual(model.cameraDiameter, 220)
-        for diameter in [CGFloat(120), 360, 220] {
+        let sizes: [(requested: CGFloat, expected: CGFloat)] = [(120, 150), (150, 150), (360, 360), (220, 220)]
+        for (diameter, expected) in sizes {
             let proposed = CGRect(x: display.frame.midX - diameter / 2,
                                   y: display.frame.midY - diameter / 2,
                                   width: diameter, height: diameter)
             model.resizeCamera(to: proposed)
-            XCTAssertEqual(model.cameraDiameter, diameter, accuracy: 0.000_001)
-            XCTAssertEqual(model.cameraPanelSize.width, diameter, accuracy: 0.000_001)
-            XCTAssertEqual(model.cameraPanelSize.height, diameter, accuracy: 0.000_001)
+            XCTAssertEqual(model.cameraDiameter, expected, accuracy: 0.000_001)
+            XCTAssertEqual(model.cameraPanelSize.width, expected, accuracy: 0.000_001)
+            XCTAssertEqual(model.cameraPanelSize.height, expected, accuracy: 0.000_001)
             let actual = CameraPlacementGeometry.frame(size: model.cameraPanelSize,
                 anchor: model.cameraPlacement, within: display.frame)
             XCTAssertEqual(actual.midX, proposed.midX, accuracy: 0.000_001)

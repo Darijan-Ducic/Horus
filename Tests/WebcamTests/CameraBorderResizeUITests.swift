@@ -56,7 +56,7 @@ final class CameraBorderResizeUITests: XCTestCase {
 
         XCTAssertTrue(fixture.view.beginDrag(at: border))
         fixture.view.continueDrag(at: CGPoint(x: original.midX, y: original.midY))
-        assertRequestedResize(fixture, diameter: 120, center: center(original))
+        assertRequestedResize(fixture, diameter: 150, center: center(original))
         fixture.view.continueDrag(at: border)
         assertRequestedResize(fixture, diameter: original.width, center: center(original))
         assertRect(fixture.face, equals: original)
@@ -74,7 +74,7 @@ final class CameraBorderResizeUITests: XCTestCase {
         fixture.view.continueDrag(at: offset(start, x: 1000))
         assertRequestedResize(fixture, diameter: 360, center: center(original))
         fixture.view.continueDrag(at: offset(start, x: -1000))
-        assertRequestedResize(fixture, diameter: 120, center: center(original))
+        assertRequestedResize(fixture, diameter: 150, center: center(original))
         fixture.view.continueDrag(at: start)
         assertRequestedResize(fixture, diameter: original.width, center: center(original))
         assertRect(fixture.face, equals: original)

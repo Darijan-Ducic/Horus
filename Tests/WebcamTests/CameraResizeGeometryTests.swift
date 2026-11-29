@@ -7,11 +7,11 @@ final class CameraResizeGeometryTests: XCTestCase {
     private let face = CGRect(x: -110, y: -110, width: 220, height: 220)
 
     func testDiameterPreferenceUsesExactLimitsAndFiniteDefault() {
-        XCTAssertEqual(CameraResizeGeometry.minimumDiameter, 120)
+        XCTAssertEqual(CameraResizeGeometry.minimumDiameter, 150)
         XCTAssertEqual(CameraResizeGeometry.maximumDiameter, 360)
         XCTAssertEqual(CameraResizeGeometry.defaultDiameter, 220)
-        let cases: [(CGFloat, CGFloat)] = [(-100, 120), (0, 120), (119, 120),
-                                           (120, 120), (220, 220), (360, 360), (361, 360)]
+        let cases: [(CGFloat, CGFloat)] = [(-100, 150), (0, 150), (120, 150), (149, 150),
+                                           (150, 150), (151, 151), (220, 220), (360, 360), (361, 360)]
         for (requested, expected) in cases {
             XCTAssertEqual(CameraResizeGeometry.clampedDiameter(requested), expected)
         }
@@ -87,7 +87,7 @@ final class CameraResizeGeometryTests: XCTestCase {
     func testDiameterLimitsAndReversalsAlwaysUseInitialFrameAndPointer() {
         let start = CGPoint(x: 110, y: 0)
         let updates: [(CGFloat, CGFloat)] = [(70, 360), (200, 360), (69, 358), (0, 220),
-                                             (-50, 120), (-200, 120), (-49, 122), (0, 220)]
+                                             (-50, 150), (-35, 150), (-200, 150), (-34, 152), (0, 220)]
         for (delta, expectedDiameter) in updates {
             let resized = CameraResizeGeometry.resizedFace(face, from: start,
                                                            to: CGPoint(x: start.x + delta, y: 0), within: display)
@@ -122,7 +122,7 @@ final class CameraResizeGeometryTests: XCTestCase {
     }
 
     func testFittingClampsDiameterAroundProposedCenterBeforeArtworkPlacement() {
-        let cases: [(CGFloat, CGFloat)] = [(80, 120), (220, 220), (500, 360)]
+        let cases: [(CGFloat, CGFloat)] = [(80, 150), (220, 220), (500, 360)]
         for (requested, expected) in cases {
             let proposed = CGRect(x: 100 - requested / 2, y: -50 - requested / 2,
                                   width: requested, height: requested)
@@ -136,7 +136,7 @@ final class CameraResizeGeometryTests: XCTestCase {
 
     func testNegativeOriginDisplayClampsWholeScaledArtworkAtEveryCorner() {
         let selectedDisplay = CGRect(x: -1920, y: -200, width: 1920, height: 1080)
-        for diameter in [CGFloat(120), 220, 360] {
+        for diameter in [CGFloat(150), 220, 360] {
             for x in [CGFloat(-10_000), 10_000] {
                 for y in [CGFloat(-10_000), 10_000] {
                     let fitted = CameraResizeGeometry.fittedFace(CGRect(x: x, y: y, width: diameter, height: diameter),
