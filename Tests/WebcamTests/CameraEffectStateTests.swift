@@ -129,6 +129,57 @@ final class CameraEffectStateTests: XCTestCase {
         XCTAssertGreaterThan(delayed.frame(at: 10.04, microphoneEnabled: true).level, 0)
     }
 
+    func testContinuousDelayedMicrophonePacketsStillAttackBetweenVideoFrames() {
+        for delay in [0.2, 0.35, 0.5] {
+            for frameRate in [30.0, 60.0] {
+                var envelope = VoiceActivityEnvelope()
+                _ = envelope.frame(at: 10, microphoneEnabled: true)
+                var nextPacketTime = 10.0
+                for frameIndex in 0...Int(frameRate) {
+                    let renderTime = 10 + Double(frameIndex) / frameRate
+                    // Live microphone PCM arrives every 20 ms, with an older capture PTS.
+                    while nextPacketTime <= renderTime {
+                        envelope.ingest(rms: pow(10, -30.0 / 20), at: nextPacketTime - delay)
+                        nextPacketTime += 0.02
+                    }
+                    let frame = envelope.frame(at: renderTime, microphoneEnabled: true)
+                    if frameIndex > 0 {
+                        XCTAssertGreaterThan(frame.level, 0,
+                            "Ordered PCM delayed by \(delay)s must not be stale on arrival")
+                    }
+                    if renderTime >= 10.2 {
+                        XCTAssertGreaterThan(frame.level, 0.49)
+                    }
+                }
+            }
+        }
+    }
+
+    func testDelayedMicrophoneFreshnessExpiresFromVisualTimeButOrderingUsesCaptureTime() {
+        var envelope = VoiceActivityEnvelope()
+        _ = envelope.frame(at: 10, microphoneEnabled: true)
+        envelope.ingest(rms: 1, at: 9.5)
+        let attack = envelope.frame(at: 10.04, microphoneEnabled: true).level
+        XCTAssertEqual(attack, 1 - exp(-1), accuracy: 0.000001)
+
+        // A newer captured packet must be accepted even though both PTS values trail video.
+        envelope.ingest(rms: 0, at: 9.52)
+        // A reordered packet must not restore speech or refresh freshness.
+        envelope.ingest(rms: 1, at: 9.51)
+        XCTAssertEqual(envelope.frame(at: 10.22, microphoneEnabled: true).level,
+                       attack * exp(-1), accuracy: 0.000001)
+
+        var disconnected = VoiceActivityEnvelope()
+        _ = disconnected.frame(at: 10, microphoneEnabled: true)
+        disconnected.ingest(rms: 1, at: 9.5)
+        let peak = 1 - exp(-0.18 / 0.04)
+        XCTAssertEqual(disconnected.frame(at: 10.18, microphoneEnabled: true).level,
+                       peak, accuracy: 0.000001)
+        XCTAssertEqual(disconnected.frame(at: 10.36, microphoneEnabled: true).level,
+                       peak * exp(-1), accuracy: 0.000001)
+        XCTAssertEqual(disconnected.frame(at: 15, microphoneEnabled: true).level, 0)
+    }
+
     func testInvalidLevelsAndTimestampsNeverPoisonTheEnvelope() {
         for value in [Double.nan, .infinity, -.infinity, -1] {
             var envelope = VoiceActivityEnvelope()

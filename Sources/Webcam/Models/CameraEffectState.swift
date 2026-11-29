@@ -58,17 +58,20 @@ struct VoiceActivityEnvelope {
     private static let staleAfter: Double = 0.18
     private var target: Double = 0
     private var level: Double = 0
+    private var latestCaptureTime: Double?
     private var latestSampleTime: Double?
     private var advancedTime: Double?
 
     mutating func ingest(rms: Double, at hostSeconds: Double) {
         guard hostSeconds.isFinite, hostSeconds >= 0,
-              latestSampleTime.map({ hostSeconds >= $0 }) ?? true else { return }
+              latestCaptureTime.map({ hostSeconds >= $0 }) ?? true else { return }
         // PCM can arrive after a video frame whose timestamp falls inside that PCM packet.
-        // Preserve monotonic envelope time while still accepting ordered microphone packets.
+        // Order packets by capture PTS, but start visual freshness at the monotonic envelope time.
+        // Otherwise a continuously delayed microphone can be stale before it ever attacks.
         let time = max(hostSeconds, advancedTime ?? hostSeconds)
         advance(to: time)
-        latestSampleTime = hostSeconds
+        latestCaptureTime = hostSeconds
+        latestSampleTime = time
         let amplitude = rms.isFinite ? min(1, max(0, rms)) : 0
         let decibels = amplitude > 0 ? 20 * log10(amplitude) : -Double.infinity
         target = min(1, max(0, (decibels + 50) / 40))
@@ -93,6 +96,7 @@ struct VoiceActivityEnvelope {
     mutating func reset() {
         target = 0
         level = 0
+        latestCaptureTime = nil
         latestSampleTime = nil
         advancedTime = nil
     }
