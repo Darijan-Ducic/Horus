@@ -387,7 +387,11 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var cameraEnabled: Bool
     private var startClock: DispatchTime?
     private var firstFailure: Error?
-    private var maskKey: String?
+    private struct CameraMaskKey: Equatable {
+        let shape: CameraShape
+        let target: CGRect
+    }
+    private var maskKey: CameraMaskKey?
     private var maskImage: CIImage?
     private static let frameDuration = VideoRecordingQuality.frameDuration
 
@@ -874,7 +878,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     private func cameraMask(_ target: CGRect) -> CIImage {
-        let key = "\(shape.rawValue)-\(target)"
+        let key = CameraMaskKey(shape: shape, target: target)
         if maskKey == key, let maskImage { return maskImage }
         let width = max(1, Int(ceil(target.width)))
         let height = max(1, Int(ceil(target.height)))

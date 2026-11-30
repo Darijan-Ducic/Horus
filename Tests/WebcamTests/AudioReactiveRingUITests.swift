@@ -5,6 +5,40 @@ import XCTest
 
 @MainActor
 final class AudioReactiveRingUITests: XCTestCase {
+    func testSilentPollingReusesArtworkButVoiceAndGeometryStillUpdateIt() throws {
+        let ring = AudioReactiveRingLayer()
+        let face = CGRect(x: 45, y: 45, width: 220, height: 220)
+        ring.configure(around: face, contentsScale: 2)
+        ring.update(frame: CameraEffectFrame(level: 0, hostTime: 1))
+        let quietPath = try XCTUnwrap(ring.path)
+        let quietBuildCount = ring.pathBuildCountForTesting
+
+        for time in [2.0, 3.0, 100.0] {
+            ring.update(frame: CameraEffectFrame(level: 0, hostTime: time))
+            XCTAssertTrue(ring.path === quietPath, "Silence must not rebuild the same 80 strokes every poll")
+            XCTAssertEqual(ring.pathBuildCountForTesting, quietBuildCount)
+        }
+        ring.update(frame: CameraEffectFrame(level: 0.5, hostTime: 101))
+        let speakingPath = try XCTUnwrap(ring.path)
+        XCTAssertNotEqual(speakingPath, quietPath)
+        ring.update(frame: CameraEffectFrame(level: 0.5, hostTime: 102))
+        XCTAssertNotEqual(ring.path, speakingPath, "Speaking must still animate with time")
+        ring.update(frame: CameraEffectFrame(level: 0, hostTime: 103))
+        XCTAssertEqual(ring.path, quietPath)
+
+        ring.configure(around: CGRect(x: 60, y: 60, width: 300, height: 300), contentsScale: 2)
+        let resized = try XCTUnwrap(ring.path)
+        XCTAssertNotEqual(resized, quietPath)
+        ring.update(frame: CameraEffectFrame(level: 0, hostTime: 104))
+        XCTAssertTrue(ring.path === resized)
+        ring.update(frame: .hidden)
+        XCTAssertTrue(ring.isHidden)
+        XCTAssertNil(ring.path)
+        ring.update(frame: CameraEffectFrame(level: 0, hostTime: 105))
+        XCTAssertFalse(ring.isHidden)
+        XCTAssertEqual(ring.path, resized)
+    }
+
     func testMicrophoneVisibilityRestoresQuietWhiteTicksAfterQuietAndLoudFrames() {
         let ring = AudioReactiveRingLayer()
         ring.configure(around: CGRect(x: 45, y: 45, width: 220, height: 220), contentsScale: 2)

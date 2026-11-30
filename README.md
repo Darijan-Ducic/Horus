@@ -95,4 +95,6 @@ Horus **1.12.0 (26)** adds circular-camera resizing directly from its border, wi
 
 Horus **1.12.1 (27)** keeps camera hardware off while arranging the Studio. Its mini preview is an editable placeholder; the camera starts after the countdown and is released at Stop before export finishes, while a retained frame preserves the MP4 tail. All **207 tests** passed. The stable-signed update is installed and its idle placeholder was exercised with Camera On. See [recording-only camera verification](docs/verification/2026-11-29-recording-only-camera.md).
 
+Horus **1.14.1 (36)** reuses unchanged quiet ring artwork and drawing resources, skips redundant silent preview paths, and removes repeated camera-mask string formatting. The 60 fps target, Retina quality, white border and audio routing remain unchanged. All **251 regression tests** passed, including exact ring-pixel comparisons and decoded source/audio checks. Component benchmarks measure reduced rendering work; they do not establish an overall CPU, RAM or battery percentage. See [resource-efficiency verification](docs/verification/2026-11-29-resource-efficiency.md).
+
 Technical reference: [Apple’s ScreenCaptureKit sample](https://developer.apple.com/documentation/screencapturekit/capturing-screen-content-in-macos).

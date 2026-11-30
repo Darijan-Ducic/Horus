@@ -5,6 +5,9 @@ import QuartzCore
 final class AudioReactiveRingLayer: CAShapeLayer {
     private var faceRect = CGRect.zero
     private var effectFrame = CameraEffectFrame.hidden
+    #if DEBUG
+    private(set) var pathBuildCountForTesting = 0
+    #endif
 
     override init() {
         super.init()
@@ -34,7 +37,11 @@ final class AudioReactiveRingLayer: CAShapeLayer {
 
     func update(frame: CameraEffectFrame) {
         guard frame != effectFrame || isHidden != !frame.isVisible else { return }
+        let previous = effectFrame
         effectFrame = frame
+        // Quiet artwork is independent of host time; keep polling for the next voice frame.
+        if previous.isVisible, frame.isVisible, previous.level == 0, frame.level == 0,
+           !isHidden, path != nil { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         isHidden = !frame.isVisible
@@ -47,6 +54,9 @@ final class AudioReactiveRingLayer: CAShapeLayer {
             path = nil
             return
         }
+        #if DEBUG
+        pathBuildCountForTesting += 1
+        #endif
         path = AudioReactiveRingGeometry.path(around: faceRect,
             level: effectFrame.level, hostTime: effectFrame.hostTime)
     }
