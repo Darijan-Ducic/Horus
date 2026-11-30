@@ -89,6 +89,67 @@ final class AudioReactiveExportTests: XCTestCase {
         }
     }
 
+    func testQueuedPreMuteMicrophoneCannotWriteOldVoiceAfterOffOn() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let camera = CameraService()
+        camera.installFrameForTesting(try solidFrame(width: 192, height: 192, color: cameraColor))
+        let state = CameraEffectState()
+        let recorder = try makeRecorder(camera: camera, state: state, in: directory,
+                                        microphone: true, systemAudio: false)
+        let quietScreen = try screenFrame(marker: quietMarker)
+        let reenabledScreen = try screenFrame(marker: reenabledMarker)
+        recorder.acceptScreenFrame(quietScreen)
+        recorder.begin()
+        do {
+            try await waitForVideoFrames(8, from: recorder)
+            _ = try await feedTone(to: recorder, state: state, microphone: true, packets: 8, amplitude: 0)
+            let oldVoice = try audioFrame(at: CMClockGetTime(CMClockGetHostTimeClock()),
+                                         channels: 1, amplitude: 0.7)
+            let release = DispatchSemaphore(value: 0)
+            await withCheckedContinuation { continuation in
+                recorder.queue.async {
+                    continuation.resume()
+                    release.wait()
+                }
+            }
+            // This callback belongs to the old enabled generation, even though the writer
+            // cannot process it until both synchronous switch changes have completed.
+            recorder.acceptAudioFrameForTesting(oldVoice, microphone: true)
+            recorder.setAudioEnabled(microphone: false, systemAudio: false)
+            XCTAssertEqual(state.snapshot(), .hidden)
+            recorder.setAudioEnabled(microphone: true, systemAudio: false)
+            XCTAssertEqual(state.snapshot(), .quiet)
+            recorder.acceptScreenFrame(reenabledScreen)
+            release.signal()
+
+            let level = try await feedTone(to: recorder, state: state, microphone: true,
+                                           packets: 16, amplitude: 0)
+            XCTAssertEqual(level, 0, "A newly enabled microphone must not revive queued old speech")
+            recorder.pause()
+            let url = try await recorder.finish().get()
+            let frames = try await decodedFrames(url)
+            let quiet = frames.filter { hasMarker($0, quietMarker) }
+            let reenabled = frames.filter { hasMarker($0, reenabledMarker) }
+            XCTAssertGreaterThanOrEqual(quiet.count, 3)
+            XCTAssertGreaterThanOrEqual(reenabled.count, 5)
+            let quietDensity = try meanWhiteInkDensity(Array(quiet.suffix(3)))
+            for frame in reenabled {
+                XCTAssertGreaterThan(try whiteTipDensity(frame), 0.002)
+                XCTAssertLessThanOrEqual(try annulusWhiteInkDensity(frame), quietDensity + 0.004,
+                                         "The saved ring must stay quiet after Off then On")
+            }
+            // The queued envelope reset can hide a leaked packet visually. Decode AAC too,
+            // so a callback written under the reopened gate cannot pass unnoticed.
+            try await assertSavedAudioIsSilent(url)
+            XCTAssertNil(recorder.warningMessage)
+            XCTAssertFalse(camera.isRunning)
+        } catch {
+            await recorder.cancel()
+            throw error
+        }
+    }
+
     func testSystemAudioToneDoesNotAnimateTheSavedVoiceRing() async throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -314,6 +375,38 @@ final class AudioReactiveExportTests: XCTestCase {
         }
         XCTAssertEqual(reader.status, .completed, reader.error?.localizedDescription ?? "Decode incomplete")
         return frames
+    }
+
+    private func assertSavedAudioIsSilent(_ url: URL) async throws {
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        XCTAssertEqual(tracks.count, 1)
+        let track = try XCTUnwrap(tracks.first, "Fresh silent microphone packets must still produce an audio track")
+        let reader = try AVAssetReader(asset: asset)
+        defer { reader.cancelReading() }
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMIsFloatKey: true,
+            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsNonInterleaved: false
+        ])
+        XCTAssertTrue(reader.canAdd(output))
+        reader.add(output)
+        XCTAssertTrue(reader.startReading(), reader.error?.localizedDescription ?? "AAC reader failed")
+        var peak: Float = 0
+        var sampleCount = 0
+        while let sample = output.copyNextSampleBuffer() {
+            let block = try XCTUnwrap(CMSampleBufferGetDataBuffer(sample))
+            let length = CMBlockBufferGetDataLength(block)
+            var values = [Float](repeating: 0, count: length / MemoryLayout<Float>.size)
+            let status = values.withUnsafeMutableBytes {
+                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!)
+            }
+            XCTAssertEqual(status, noErr)
+            for value in values { peak = max(peak, abs(value)) }
+            sampleCount += values.count
+        }
+        XCTAssertEqual(reader.status, .completed, reader.error?.localizedDescription ?? "AAC decode failed")
+        XCTAssertGreaterThan(sampleCount, 0)
+        XCTAssertLessThan(peak, 0.0005, "Pre-mute speech must not leak into saved audio after Microphone On")
     }
 
     private func hasMarker(_ frame: CVPixelBuffer, _ color: [UInt8]) -> Bool {

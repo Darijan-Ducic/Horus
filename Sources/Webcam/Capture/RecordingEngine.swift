@@ -27,6 +27,7 @@ final class RecordingEngine: ObservableObject {
     private var stream: SCStream?
     private var configuration: SCStreamConfiguration?
     private var recorder: MovieRecorder?
+    private var microphoneCapture: MicrophoneService?
     private var clock: Timer?
     private var startedAt: Date?
     private var runID: UUID?
@@ -111,7 +112,8 @@ final class RecordingEngine: ObservableObject {
             config.excludesCurrentProcessAudio = true
             config.sampleRate = 48_000
             config.channelCount = 2
-            config.captureMicrophone = microphone
+            // A dedicated AVFoundation session owns microphone input, including Bluetooth headsets.
+            config.captureMicrophone = false
 
             let movie = try MovieRecorder(width: config.width, height: config.height, camera: camera,
                                           rect: latestOverlayRect, shape: latestOverlayShape,
@@ -131,14 +133,27 @@ final class RecordingEngine: ObservableObject {
             }
             let capture = SCStream(filter: filter, configuration: config, delegate: movie)
             try capture.addStreamOutput(movie, type: .screen, sampleHandlerQueue: movie.queue)
-            // Register both routes before writing starts so either switch can be enabled later.
+            // Mac Audio stays on ScreenCaptureKit; microphone PCM has exactly one owner.
             try capture.addStreamOutput(movie, type: .audio, sampleHandlerQueue: movie.queue)
-            try capture.addStreamOutput(movie, type: .microphone, sampleHandlerQueue: movie.queue)
+            let microphoneSource = MicrophoneService(onSample: { [weak movie] buffer in
+                movie?.acceptMicrophoneFrame(buffer)
+            }, onFailure: { [weak self, weak movie] error in
+                guard let self, self.runID == id,
+                      self.state == .starting || (self.state == .recording && self.microphoneEnabled) else { return }
+                // Delivery is synchronous on MainActor after the service's generation check.
+                // A failed live enable rolls back without ending the existing recording.
+                movie?.microphoneCaptureFailed(error)
+            })
             recorder = movie
+            microphoneCapture = microphoneSource
             stream = capture
             configuration = config
             try await capture.startCapture()
             try checkStart(id)
+            if microphone {
+                try await microphoneSource.start()
+                try checkStart(id)
+            }
             try await movie.waitForFirstScreenFrame()
             try checkStart(id)
             capturePrepared = true
@@ -146,11 +161,15 @@ final class RecordingEngine: ObservableObject {
             if runID == id {
                 clock?.invalidate()
                 clock = nil
+                let microphoneSource = microphoneCapture
+                microphoneSource?.stop()
                 if let stream { try? await stream.stopCapture() }
+                await microphoneSource?.stopAndWait()
                 await recorder?.cancel()
                 stream = nil
                 configuration = nil
                 recorder = nil
+                microphoneCapture = nil
                 capturePrepared = false
                 state = .idle
                 runID = nil
@@ -164,6 +183,7 @@ final class RecordingEngine: ObservableObject {
     func beginRecording() throws {
         guard let id = runID, let recorder, capturePrepared else { throw RecordingError.audioTransition }
         try checkStart(id)
+        if microphoneEnabled, microphoneCapture?.isRunning != true { throw MicrophoneCaptureError.startFailed }
         recorder.begin()
         startedAt = Date()
         state = .recording
@@ -203,7 +223,8 @@ final class RecordingEngine: ObservableObject {
             return
         }
         guard state == .recording, let capture = stream, let config = configuration,
-              let movie = recorder, let id = runID else { throw RecordingError.audioTransition }
+              let movie = recorder, let microphoneSource = microphoneCapture,
+              let id = runID else { throw RecordingError.audioTransition }
         guard microphone != microphoneEnabled || systemAudio != systemAudioEnabled else { return }
         let previousMicrophone = microphoneEnabled
         let previousSystemAudio = systemAudioEnabled
@@ -224,15 +245,22 @@ final class RecordingEngine: ObservableObject {
                 guard authorized else { throw RecordingError.microphonePermission }
             }
             try checkAudioUpdate(id)
-            config.captureMicrophone = microphone
-            config.capturesAudio = systemAudio
-            try await capture.updateConfiguration(config)
+            if microphone && !previousMicrophone {
+                try await microphoneSource.start()
+                try checkAudioUpdate(id)
+            }
+            if systemAudio != previousSystemAudio {
+                config.capturesAudio = systemAudio
+                try await capture.updateConfiguration(config)
+            }
             try checkAudioUpdate(id)
+            if microphone && !microphoneSource.isRunning { throw MicrophoneCaptureError.startFailed }
+            if !microphone { microphoneSource.stop() }
             microphoneEnabled = microphone
             systemAudioEnabled = systemAudio
             movie.setAudioEnabled(microphone: microphone, systemAudio: systemAudio)
         } catch {
-            config.captureMicrophone = previousMicrophone
+            if microphone && !previousMicrophone { await microphoneSource.stopAndWait() }
             config.capturesAudio = previousSystemAudio
             if runID == id, state == .recording {
                 movie.setAudioEnabled(microphone: previousMicrophone, systemAudio: previousSystemAudio)
@@ -253,7 +281,11 @@ final class RecordingEngine: ObservableObject {
         // and exporting audio may take longer, but neither needs a running camera session.
         if !wasPreparing { await recorder?.pausePreservingCamera() }
         guard runID == id else { return }
+        let microphoneSource = microphoneCapture
+        microphoneSource?.stop()
         onCaptureStopped?()
+        await microphoneSource?.stopAndWait()
+        guard runID == id else { return }
         if let stream {
             do { try await stream.stopCapture() }
             catch { if failureMessage == nil { failureMessage = error.localizedDescription } }
@@ -265,6 +297,7 @@ final class RecordingEngine: ObservableObject {
         stream = nil
         configuration = nil
         recorder = nil
+        microphoneCapture = nil
         capturePrepared = false
         cameraEffect.reset()
         startedAt = nil
@@ -346,6 +379,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     private var systemGain: Double
     private let audioEnableLock = NSLock()
     private var microphoneEnabled: Bool
+    private var microphoneGeneration: UInt64 = 0
     private var systemAudioEnabled: Bool
     // Protected by audioEnableLock, alongside the microphone gate.
     private var effectRunning = true
@@ -470,17 +504,36 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     }
 
     func acceptAudioFrameForTesting(_ buffer: CMSampleBuffer, microphone: Bool) {
+        if microphone {
+            acceptMicrophoneFrame(buffer)
+            return
+        }
         queue.async { [self] in
-            if microphone {
-                appendAudio(buffer, to: microphoneInput, gain: microphoneGain, microphone: true,
-                            lastTime: &latestMicrophoneTime, endTime: &latestMicrophoneEnd, format: &microphoneFormat)
-            } else {
-                appendAudio(buffer, to: systemInput, gain: systemGain, microphone: false,
-                            lastTime: &latestSystemTime, endTime: &latestSystemEnd, format: &systemFormat)
-            }
+            appendAudio(buffer, to: systemInput, gain: systemGain, microphone: false,
+                        lastTime: &latestSystemTime, endTime: &latestSystemEnd, format: &systemFormat)
         }
     }
     #endif
+
+    /// Direct microphone callbacks enter the same serial writer path as screen/system buffers.
+    func acceptMicrophoneFrame(_ buffer: CMSampleBuffer) {
+        guard CMSampleBufferIsValid(buffer), CMSampleBufferDataIsReady(buffer) else { return }
+        audioEnableLock.lock()
+        let generation = microphoneGeneration
+        audioEnableLock.unlock()
+        queue.async { [self] in
+            audioEnableLock.lock()
+            let current = microphoneGeneration == generation
+            audioEnableLock.unlock()
+            guard current else { return }
+            appendAudio(buffer, to: microphoneInput, gain: microphoneGain, microphone: true,
+                        lastTime: &latestMicrophoneTime, endTime: &latestMicrophoneEnd, format: &microphoneFormat)
+        }
+    }
+
+    func microphoneCaptureFailed(_ error: Error) {
+        queue.async { [weak self] in self?.fail(error) }
+    }
 
     func updateOverlay(rect: CGRect, shape: CameraShape) {
         queue.async { [self] in
@@ -500,6 +553,7 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
     /// A synchronous gate keeps already-queued capture callbacks silent as soon as a switch is off.
     func setAudioEnabled(microphone: Bool, systemAudio: Bool) {
         audioEnableLock.lock()
+        if microphoneEnabled != microphone { microphoneGeneration &+= 1 }
         microphoneEnabled = microphone
         systemAudioEnabled = systemAudio
         cameraEffectState?.setVisibilityEnabled(effectRunning && microphone && cameraIsEnabled())
@@ -680,8 +734,8 @@ final class MovieRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @unchecke
             appendAudio(sampleBuffer, to: systemInput, gain: systemGain, microphone: false,
                         lastTime: &latestSystemTime, endTime: &latestSystemEnd, format: &systemFormat)
         case .microphone:
-            appendAudio(sampleBuffer, to: microphoneInput, gain: microphoneGain, microphone: true,
-                        lastTime: &latestMicrophoneTime, endTime: &latestMicrophoneEnd, format: &microphoneFormat)
+            // MicrophoneService is the sole source; never duplicate ScreenCaptureKit microphone PCM.
+            break
         @unknown default: break
         }
     }
