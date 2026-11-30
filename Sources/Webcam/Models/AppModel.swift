@@ -292,6 +292,7 @@ final class AppModel: ObservableObject {
     }
 
     func toggleRecording() {
+        guard engine.state != .stopping else { return }
         if isBusy { Task { await stopRecording() } }
         else { startRecording() }
     }

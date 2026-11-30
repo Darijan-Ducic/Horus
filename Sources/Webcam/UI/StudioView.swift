@@ -72,7 +72,7 @@ struct StudioView: View {
             }
             .buttonStyle(.plain)
             .disabled(engine.state == .stopping || model.availableDisplays.isEmpty || (model.cameraEnabled && (camera.isStarting || model.updatingCamera) && !model.isBusy) || (model.updatingAudio && !model.isBusy))
-            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .help("Start or stop recording with ⌘R while Horus is active.")
             // Keep the same space before and after a recording is saved so the
             // preview and controls retain their geometry. Empty means no actions.
             ZStack {

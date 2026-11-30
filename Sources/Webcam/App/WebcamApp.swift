@@ -24,9 +24,10 @@ struct HorusApp: App {
             CommandGroup(replacing: .newItem) {}
             CommandMenu("Recording") {
                 Button(recordingCommandTitle) {
+                    if let event = NSApp.currentEvent, event.type == .keyDown, event.isARepeat { return }
                     model.toggleRecording()
                 }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .keyboardShortcut("r", modifiers: .command)
                 .disabled(model.engine.state == .stopping)
             }
         }
