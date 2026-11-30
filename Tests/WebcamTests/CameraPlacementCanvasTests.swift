@@ -14,7 +14,7 @@ final class CameraPlacementCanvasTests: XCTestCase {
         parent.addSubview(view)
         configure(view, anchor: CGPoint(x: 0.8, y: 0.2))
 
-        assertRect(view.bubbleFrame, equals: CGRect(x: 334, y: 49, width: 55, height: 55))
+        assertRect(view.bubbleFrame, equals: CGRect(x: 333.1, y: 49.9, width: 55, height: 55))
         let centerInParent = CGPoint(x: view.frame.minX + view.bubbleFrame.midX,
                                      y: view.frame.minY + view.bubbleFrame.midY)
         XCTAssertTrue(view.hitTest(centerInParent) === view)
@@ -62,9 +62,9 @@ final class CameraPlacementCanvasTests: XCTestCase {
         let start = center(original)
         view.mouseDown(with: event(.leftMouseDown, at: start))
         view.mouseDragged(with: event(.leftMouseDragged, at: start.applyingOffset(x: -2000)))
-        XCTAssertEqual(view.bubbleFrame.minX, 10, accuracy: 0.000_001)
+        XCTAssertEqual(view.bubbleFrame.minX, 11.5, accuracy: 0.000_001)
         view.mouseDragged(with: event(.leftMouseDragged, at: start.applyingOffset(x: 2000)))
-        XCTAssertEqual(view.bubbleFrame.maxX, view.bounds.maxX - 10, accuracy: 0.000_001)
+        XCTAssertEqual(view.bubbleFrame.maxX, view.bounds.maxX - 11.5, accuracy: 0.000_001)
         view.mouseDragged(with: event(.leftMouseDragged, at: start))
         assertRect(view.bubbleFrame, equals: original)
         view.mouseUp(with: event(.leftMouseUp, at: start))

@@ -4,15 +4,15 @@ import Foundation
 /// Shared vector artwork for the native preview and the recorded camera composite.
 /// Stroke its open radial marks with rounded white caps, leaving the camera unobstructed.
 enum AudioReactiveRingGeometry {
-    /// Leaves room for the doubled speaking strokes around the normal 220-point face.
-    static let padding: CGFloat = 39
+    /// Contains the longer speaking strokes and rounded caps around the normal 220-point face.
+    static let padding: CGFloat = 45
     static let referenceDiameter: CGFloat = 220
     static let strokeWidth: CGFloat = 0.82
-    /// Centerline reach: 5.5-point gap plus the longest possible 32-point stroke.
-    static let maximumOutset: CGFloat = 37.5
+    /// Centerline reach: 5.5-point gap plus the longest possible 38-point stroke.
+    static let maximumOutset: CGFloat = 43.5
 
     private static let gap: CGFloat = 5.5
-    private static let restingLength: CGFloat = 0.42
+    private static let restingLength: CGFloat = 0.8
     private static let strokeCount = 80
 
     private struct Spoke {
@@ -48,7 +48,8 @@ enum AudioReactiveRingGeometry {
         let path = CGMutablePath()
         guard let face = validRect(faceRect) else { return path }
         let scale = min(face.width, face.height) / referenceDiameter
-        let activity = pow(level.isFinite ? min(1, max(0, level)) : 0, 0.7)
+        // Give ordinary speech more visual reach while exact silence stays still.
+        let activity = pow(level.isFinite ? min(1, max(0, level)) : 0, 0.55)
         let phaseA = phase(hostTime, speed: 0.46)
         let phaseB = phase(hostTime, speed: -0.46 * 1.27)
         let phaseC = phase(hostTime, speed: 0.46 * 0.68)
@@ -70,7 +71,7 @@ enum AudioReactiveRingGeometry {
                 let middle = (sin(spoke.angle * 7 + phaseB + 1.4) + 1) / 2
                 let detail = (sin(spoke.angle * 13 + phaseC + 0.8) + 1) / 2
                 let envelope = 0.46 * broad + 0.31 * middle + 0.17 * detail + 0.06 * spoke.texture
-                let speakingLength = 2 * (3 + 13 * pow(envelope, 1.35))
+                let speakingLength = 8 + 30 * pow(envelope, 1.35)
                 length = CGFloat(Double(restingLength)
                     + activity * (speakingLength - Double(restingLength))) * scale
             }

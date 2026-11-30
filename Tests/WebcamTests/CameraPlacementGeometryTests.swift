@@ -5,17 +5,17 @@ import XCTest
 final class CameraPlacementGeometryTests: XCTestCase {
     private let faceSize = CGSize(width: 220, height: 220)
 
-    func testAllCornersKeepThe220PointFaceAndItsWhole298PointPanelOnTheSelectedDisplay() {
+    func testAllCornersKeepThe220PointFaceAndItsWhole310PointPanelOnTheSelectedDisplay() {
         for display in [CGRect(x: -1920, y: -200, width: 1920, height: 1080),
                         CGRect(x: 0, y: 900, width: 1440, height: 900)] {
             for anchor in [CGPoint.zero, CGPoint(x: 1, y: 0), CGPoint(x: 0, y: 1), CGPoint(x: 1, y: 1)] {
                 let face = CameraPlacementGeometry.frame(size: faceSize, anchor: anchor, within: display)
-                let expected = CGRect(x: anchor.x == 0 ? display.minX + 40 : display.maxX - 260,
-                                      y: anchor.y == 0 ? display.minY + 40 : display.maxY - 260,
+                let expected = CGRect(x: anchor.x == 0 ? display.minX + 46 : display.maxX - 266,
+                                      y: anchor.y == 0 ? display.minY + 46 : display.maxY - 266,
                                       width: 220, height: 220)
                 assertRect(face, equals: expected)
                 let outer = AudioReactiveRingGeometry.outerFrame(for: face)
-                XCTAssertEqual(outer.size, CGSize(width: 298, height: 298))
+                XCTAssertEqual(outer.size, CGSize(width: 310, height: 310))
                 XCTAssertTrue(display.insetBy(dx: 1, dy: 1).contains(outer))
                 assertPoint(CameraPlacementGeometry.anchor(for: face, within: display), equals: anchor)
             }
@@ -40,7 +40,7 @@ final class CameraPlacementGeometryTests: XCTestCase {
         let anchor = CameraPlacementGeometry.anchor(for: proposed, within: display)
         assertPoint(anchor, equals: CGPoint(x: 0, y: 1))
         assertRect(CameraPlacementGeometry.frame(size: faceSize, anchor: anchor, within: display),
-                   equals: CGRect(x: -1880, y: 620, width: 220, height: 220))
+                   equals: CGRect(x: -1874, y: 614, width: 220, height: 220))
     }
 
     func testDisplaysSmallerThanThePaddingFitTheWholePanelProportionally() {
@@ -53,7 +53,7 @@ final class CameraPlacementGeometryTests: XCTestCase {
                 let face = CameraPlacementGeometry.frame(size: faceSize, anchor: anchor, within: display)
                 let outer = AudioReactiveRingGeometry.outerFrame(for: face)
                 XCTAssertGreaterThan(face.width, 0)
-                XCTAssertEqual(face.width, 220 * outerDiameter / 298, accuracy: 0.000_001)
+                XCTAssertEqual(face.width, 220 * outerDiameter / 310, accuracy: 0.000_001)
                 XCTAssertEqual(face.width, face.height, accuracy: 0.000_001)
                 XCTAssertEqual(outer.width, outerDiameter, accuracy: 0.000_001)
                 XCTAssertTrue(available.insetBy(dx: -0.000_001, dy: -0.000_001).contains(outer))

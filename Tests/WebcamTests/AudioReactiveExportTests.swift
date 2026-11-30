@@ -343,7 +343,7 @@ final class AudioReactiveExportTests: XCTestCase {
     }
 
     private func annulusWhiteInkDensity(_ frame: CVPixelBuffer) throws -> Double {
-        try whiteInkDensity(frame, innerRadius: 103, outerRadius: 126)
+        try whiteInkDensity(frame, innerRadius: 103, outerRadius: 132)
     }
 
     private func whiteTipDensity(_ frame: CVPixelBuffer) throws -> Double {
@@ -351,7 +351,7 @@ final class AudioReactiveExportTests: XCTestCase {
     }
 
     private func allRingWhiteDensity(_ frame: CVPixelBuffer) throws -> Double {
-        try whiteInkDensity(frame, innerRadius: 99, outerRadius: 131)
+        try whiteInkDensity(frame, innerRadius: 99, outerRadius: 136)
     }
 
     /// Measures light added above the gray screen, so black strokes cannot satisfy the test.
@@ -366,8 +366,8 @@ final class AudioReactiveExportTests: XCTestCase {
         let whiteRange = 255 - noiseFloor
         var ink: Double = 0
         var total = 0
-        for y in 60..<324 {
-            for x in 188..<452 {
+        for y in 56..<328 {
+            for x in 184..<456 {
                 let distance = hypot(Double(x) + 0.5 - 320, Double(y) + 0.5 - 192)
                 guard distance >= innerRadius, distance <= outerRadius else { continue }
                 let offset = (CVPixelBufferGetHeight(frame) - 1 - y) * stride + x * 4

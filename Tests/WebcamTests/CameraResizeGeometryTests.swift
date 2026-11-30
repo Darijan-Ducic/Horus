@@ -142,7 +142,7 @@ final class CameraResizeGeometryTests: XCTestCase {
                     let fitted = CameraResizeGeometry.fittedFace(CGRect(x: x, y: y, width: diameter, height: diameter),
                                                                 within: selectedDisplay)
                     let outer = AudioReactiveRingGeometry.outerFrame(for: fitted)
-                    let padding = 39 * diameter / 220
+                    let padding = 45 * diameter / 220
                     XCTAssertEqual(fitted.width, diameter, accuracy: 0.000_001)
                     XCTAssertEqual(outer.minX, x < 0 ? selectedDisplay.minX + 1
                         : selectedDisplay.maxX - 1 - diameter - 2 * padding, accuracy: 0.000_001)
@@ -168,7 +168,7 @@ final class CameraResizeGeometryTests: XCTestCase {
             XCTAssertGreaterThan(fitted.width, 0)
             XCTAssertLessThan(fitted.width, CameraResizeGeometry.minimumDiameter)
             XCTAssertEqual(fitted.width, fitted.height, accuracy: 0.000_001)
-            XCTAssertEqual(fitted.width, min(available.width, available.height) * 220 / 298, accuracy: 0.000_001)
+            XCTAssertEqual(fitted.width, min(available.width, available.height) * 220 / 310, accuracy: 0.000_001)
             assertContainsArtwork(fitted, within: available)
         }
     }
@@ -178,7 +178,7 @@ final class CameraResizeGeometryTests: XCTestCase {
         let start = CGPoint(x: 110, y: 0)
         let maximumFit = CameraResizeGeometry.resizedFace(face, from: start,
                                                          to: CGPoint(x: 310, y: 0), within: selectedDisplay)
-        XCTAssertEqual(maximumFit.width, 358 * 220 / 298, accuracy: 0.000_001)
+        XCTAssertEqual(maximumFit.width, 358 * 220 / 310, accuracy: 0.000_001)
         XCTAssertEqual(maximumFit.midX, face.midX, accuracy: 0.000_001)
         XCTAssertEqual(maximumFit.midY, face.midY, accuracy: 0.000_001)
         assertContainsArtwork(maximumFit, within: selectedDisplay.insetBy(dx: 1, dy: 1))

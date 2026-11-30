@@ -7,8 +7,8 @@
     <key>CFBundleIdentifier</key><string>app.webcam.studio</string>
     <key>CFBundleExecutable</key><string>Horus</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.13.2</string>
-    <key>CFBundleVersion</key><string>32</string>
+    <key>CFBundleShortVersionString</key><string>1.13.3</string>
+    <key>CFBundleVersion</key><string>33</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>

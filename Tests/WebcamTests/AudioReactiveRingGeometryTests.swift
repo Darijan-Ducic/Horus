@@ -9,7 +9,7 @@ final class AudioReactiveRingGeometryTests: XCTestCase {
         for scale in [CGFloat(0.2), 0.5, 1, 2] {
             let original = CGRect(x: -400, y: 37, width: 220 * scale, height: 220 * scale)
             let outer = AudioReactiveRingGeometry.outerFrame(for: original)
-            XCTAssertEqual(outer.width, 298 * scale, accuracy: 0.000_001)
+            XCTAssertEqual(outer.width, 310 * scale, accuracy: 0.000_001)
             XCTAssertEqual(outer.midX, original.midX, accuracy: 0.000_001)
             XCTAssertEqual(outer.midY, original.midY, accuracy: 0.000_001)
             assertRect(AudioReactiveRingGeometry.faceFrame(for: outer), equals: original)
@@ -23,13 +23,13 @@ final class AudioReactiveRingGeometryTests: XCTestCase {
         let first = AudioReactiveRingGeometry.path(around: face, level: 0, hostTime: 1)
         let later = AudioReactiveRingGeometry.path(around: face, level: 0, hostTime: 40)
         XCTAssertEqual(first, later)
-        assertRect(first.boundingBoxOfPath, equals: face.insetBy(dx: -5.92, dy: -5.92))
+        assertRect(first.boundingBoxOfPath, equals: face.insetBy(dx: -6.3, dy: -6.3))
         let strokes = segments(first)
         XCTAssertEqual(strokes.count, 80)
         XCTAssertEqual(AudioReactiveRingGeometry.strokeWidth, 0.82)
         for (start, end) in strokes {
             XCTAssertEqual(hypot(start.x - face.midX, start.y - face.midY), 115.5, accuracy: 0.000_001)
-            XCTAssertEqual(hypot(end.x - start.x, end.y - start.y), 0.42, accuracy: 0.000_001)
+            XCTAssertEqual(hypot(end.x - start.x, end.y - start.y), 0.8, accuracy: 0.000_001)
         }
         let stroked = first.copy(strokingWithWidth: AudioReactiveRingGeometry.strokeWidth,
                                  lineCap: .round, lineJoin: .round, miterLimit: 1)
@@ -42,7 +42,7 @@ final class AudioReactiveRingGeometryTests: XCTestCase {
     func testSpeakingStrokesAreDeterministicAndFitTheirPaddingAtEveryScale() {
         for scale in [CGFloat(0.2), 0.5, 1, 2] {
             let scaledFace = CGRect(x: -400, y: 37, width: 220 * scale, height: 220 * scale)
-            let expectedBounds = scaledFace.insetBy(dx: -37.5 * scale, dy: -37.5 * scale)
+            let expectedBounds = scaledFace.insetBy(dx: -43.5 * scale, dy: -43.5 * scale)
             for time in stride(from: 0.0, through: 20.0, by: 0.37) {
                 let path = AudioReactiveRingGeometry.path(around: scaledFace, level: 1, hostTime: time)
                 XCTAssertEqual(path, AudioReactiveRingGeometry.path(around: scaledFace, level: 1, hostTime: time))
@@ -70,7 +70,7 @@ final class AudioReactiveRingGeometryTests: XCTestCase {
             let lowLength = hypot(lowEnd.x - lowStart.x, lowEnd.y - lowStart.y)
             let highLength = hypot(highEnd.x - highStart.x, highEnd.y - highStart.y)
             XCTAssertLessThan(lowLength, highLength)
-            XCTAssertLessThanOrEqual(highLength, 32)
+            XCTAssertLessThanOrEqual(highLength, 38)
             // Straight radial lines have no tangential component as their length changes.
             let rootX = highStart.x - face.midX, rootY = highStart.y - face.midY
             let lineX = highEnd.x - highStart.x, lineY = highEnd.y - highStart.y
@@ -78,14 +78,14 @@ final class AudioReactiveRingGeometryTests: XCTestCase {
         }
     }
 
-    func testFullVoiceDoublesThePreviousMaximumLengthsWithoutMovingAnyRoots() {
-        // Frozen pre-doubling lengths at time 2.1 cover distinct parts of the waveform.
-        let previousLengths: [Int: CGFloat] = [
-            0: 12.574802923052, 21: 14.195156975283,
-            40: 4.897012968777, 60: 4.590116786518,
+    func testFullVoiceUsesTheApprovedLengthsWithoutMovingAnyRoots() {
+        // Frozen approved lengths at time 2.1 cover distinct parts of the waveform.
+        let approvedLengths: [Int: CGFloat] = [
+            0: 30.095699053197, 21: 33.834977635268,
+            40: 12.377722235639, 60: 11.669500276580,
         ]
-        XCTAssertEqual(AudioReactiveRingGeometry.padding, 39)
-        XCTAssertEqual(AudioReactiveRingGeometry.maximumOutset, 37.5)
+        XCTAssertEqual(AudioReactiveRingGeometry.padding, 45)
+        XCTAssertEqual(AudioReactiveRingGeometry.maximumOutset, 43.5)
         for scale in [CGFloat(0.2), 0.5, 1, 2] {
             let scaledFace = CGRect(x: -400, y: 37, width: 220 * scale, height: 220 * scale)
             let quiet = segments(AudioReactiveRingGeometry.path(around: scaledFace, level: 0, hostTime: 2.1))
@@ -94,32 +94,47 @@ final class AudioReactiveRingGeometryTests: XCTestCase {
             XCTAssertEqual(maximum.count, 80)
             for (index, (quietStroke, speakingStroke)) in zip(quiet, maximum).enumerated() {
                 XCTAssertEqual(quietStroke.0, speakingStroke.0)
-                XCTAssertEqual(length(of: quietStroke), 0.42 * scale, accuracy: 0.000_001)
+                XCTAssertEqual(length(of: quietStroke), 0.8 * scale, accuracy: 0.000_001)
                 XCTAssertEqual(hypot(speakingStroke.0.x - scaledFace.midX,
                                      speakingStroke.0.y - scaledFace.midY),
                                115.5 * scale, accuracy: 0.000_001)
-                XCTAssertGreaterThanOrEqual(length(of: speakingStroke), 6 * scale)
-                XCTAssertLessThanOrEqual(length(of: speakingStroke), 32 * scale)
-                if let previousLength = previousLengths[index] {
-                    XCTAssertEqual(length(of: speakingStroke), 2 * previousLength * scale,
-                                   accuracy: 0.000_001, "Spoke \(index) must double at maximum voice")
+                XCTAssertGreaterThanOrEqual(length(of: speakingStroke), 8 * scale)
+                XCTAssertLessThanOrEqual(length(of: speakingStroke), 38 * scale)
+                if let approvedLength = approvedLengths[index] {
+                    XCTAssertEqual(length(of: speakingStroke), approvedLength * scale,
+                                   accuracy: 0.000_001, "Spoke \(index) must retain the approved full-voice shape")
                 }
             }
             XCTAssertEqual(maximum.map { length(of: $0) }.max() ?? 0,
-                           2 * 14.195156975283 * scale, accuracy: 0.000_001)
+                           33.834977635268 * scale, accuracy: 0.000_001)
         }
     }
 
-    func testPartialVoiceInterpolatesFromQuietTowardTheDoubledMaximum() {
+    func testPartialVoiceInterpolatesFromQuietTowardTheApprovedMaximum() {
         let maximum = segments(AudioReactiveRingGeometry.path(around: face, level: 1, hostTime: 2.1))
         for level in [0.01, 0.2, 0.7] {
             let partial = segments(AudioReactiveRingGeometry.path(around: face, level: level, hostTime: 2.1))
             XCTAssertEqual(partial.count, maximum.count)
             for (partialStroke, maximumStroke) in zip(partial, maximum) {
                 XCTAssertEqual(partialStroke.0, maximumStroke.0)
-                let expected = 0.42 + CGFloat(pow(level, 0.7)) * (length(of: maximumStroke) - 0.42)
+                let expected = 0.8 + CGFloat(pow(level, 0.55)) * (length(of: maximumStroke) - 0.8)
                 XCTAssertEqual(length(of: partialStroke), expected, accuracy: 0.000_001)
             }
+        }
+    }
+
+    func testNormalVoiceUsesMoreThanHalfOfTheAvailableStrokeExcursion() {
+        let quiet = segments(AudioReactiveRingGeometry.path(around: face, level: 0, hostTime: 2.1))
+        let normal = segments(AudioReactiveRingGeometry.path(around: face, level: 0.35, hostTime: 2.1))
+        let maximum = segments(AudioReactiveRingGeometry.path(around: face, level: 1, hostTime: 2.1))
+        XCTAssertEqual(normal.count, 80)
+        for ((quietStroke, normalStroke), maximumStroke) in zip(zip(quiet, normal), maximum) {
+            XCTAssertEqual(normalStroke.0, quietStroke.0)
+            let excursion = length(of: normalStroke) - length(of: quietStroke)
+            let available = length(of: maximumStroke) - length(of: quietStroke)
+            XCTAssertGreaterThan(excursion / available, 0.55,
+                                 "Normal speech must visibly extend every stroke beyond 55% of its range")
+            XCTAssertLessThan(length(of: normalStroke), length(of: maximumStroke))
         }
     }
 

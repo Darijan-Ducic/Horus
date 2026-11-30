@@ -7,7 +7,7 @@ import XCTest
 final class CameraBorderResizeUITests: XCTestCase {
     func testHitRegionIncludesOnlyTheFaceAndItsNarrowBorderBand() {
         let parent = NSView(frame: CGRect(x: 0, y: 0, width: 700, height: 600))
-        let view = CameraDragView(frame: CGRect(x: 37, y: 19, width: 298, height: 298))
+        let view = CameraDragView(frame: CGRect(x: 37, y: 19, width: 310, height: 310))
         parent.addSubview(view)
         defer { view.dismantle() }
         let face = view.faceFrame
@@ -255,8 +255,8 @@ final class CameraBorderResizeUITests: XCTestCase {
         assertRect(requested, equals: expected, file: file, line: line)
 
         // AppKit quantizes an NSPanel's origin/size to native window units. A requested
-        // 280-point face needs a 379.2727-point outer frame, for example, which can
-        // become a 380-point panel and a 280.5369-point rendered face. Keep callback
+        // 280-point face needs a 394.5455-point outer frame, for example, which can
+        // become a 395-point panel and a 280.3226-point rendered face. Keep callback
         // math exact; allow at most one point only where the native frame is applied.
         let requestedOuter = AudioReactiveRingGeometry.outerFrame(for: requested)
         assertRect(fixture.panel.frame, equals: requestedOuter, accuracy: 1,
