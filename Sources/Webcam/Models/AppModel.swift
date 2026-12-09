@@ -445,9 +445,6 @@ final class AppModel: ObservableObject {
     func openDownloads() {
         if let url = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first { NSWorkspace.shared.open(url) }
     }
-    func openPrivacy() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") { NSWorkspace.shared.open(url) }
-    }
     func shutdown() {
         startTask?.cancel()
         cancelCameraEnable()

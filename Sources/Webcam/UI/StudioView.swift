@@ -101,8 +101,28 @@ struct StudioView: View {
             set: { if !$0 { clearErrors() } }
         )) {
             Button("OK", role: .cancel) { clearErrors() }
-            Button("Privacy Settings") { model.openPrivacy() }
-        } message: { Text(model.errorMessage ?? engine.errorMessage ?? camera.errorMessage ?? "") }
+            if let settingsURL = privacySettingsURL {
+                Button("Privacy Settings") { NSWorkspace.shared.open(settingsURL) }
+            }
+        } message: { Text(alertMessage ?? "") }
+    }
+
+    private var alertMessage: String? { model.errorMessage ?? engine.errorMessage ?? camera.errorMessage }
+
+    private var privacySettingsURL: URL? {
+        guard let alertMessage else { return nil }
+        let settingsPrefix = "Allow Horus in System Settings → Privacy & Security → "
+        let anchor: String
+        if alertMessage.hasPrefix(settingsPrefix + "Screen & System Audio Recording") {
+            anchor = "Privacy_ScreenCapture"
+        } else if alertMessage.hasPrefix(settingsPrefix + "Microphone") {
+            anchor = "Privacy_Microphone"
+        } else if alertMessage.hasPrefix(settingsPrefix + "Camera") {
+            anchor = "Privacy_Camera"
+        } else {
+            return nil
+        }
+        return URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(anchor)")
     }
 
     private func clearErrors() { model.errorMessage = nil; engine.errorMessage = nil; camera.errorMessage = nil }
