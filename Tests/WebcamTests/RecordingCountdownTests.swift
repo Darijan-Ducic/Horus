@@ -3,12 +3,12 @@ import XCTest
 
 @MainActor
 final class RecordingCountdownTests: XCTestCase {
-    func testRecordingCannotStartUntilOneTwoThreeAndStartHaveFinished() async throws {
+    func testRecordingCannotStartUntilThreeTwoOneAndStartHaveFinished() async throws {
         let sleeper = ControlledCountdownSleep()
         let started = ContinuousClock.now
         var currentTime = started
         let countdown = RecordingCountdown(now: { currentTime }, sleepUntil: sleeper.sleep)
-        let expectedPhases: [RecordingCountdown.Phase] = [.one, .two, .three, .start]
+        let expectedPhases: [RecordingCountdown.Phase] = [.three, .two, .one, .start]
         let expectedOffsets: [Duration] = [.seconds(1), .seconds(2), .seconds(3), .milliseconds(3500)]
         var shown: [RecordingCountdown.Phase] = []
         var recordingStarted = false
@@ -27,7 +27,7 @@ final class RecordingCountdownTests: XCTestCase {
             sleeper.resume()
         }
         try await task.value
-        XCTAssertEqual(shown.map(\.displayText), ["1", "2", "3", "START"])
+        XCTAssertEqual(shown.map(\.displayText), ["3", "2", "1", "START"])
         XCTAssertEqual(sleeper.waitCount, 4)
         XCTAssertTrue(recordingStarted)
     }
@@ -54,7 +54,7 @@ final class RecordingCountdownTests: XCTestCase {
         try await task.value
     }
 
-    func testLateWakeKeepsTwoThreeAndStartVisibleForTheirFullHolds() async throws {
+    func testLateWakeKeepsTwoOneAndStartVisibleForTheirFullHolds() async throws {
         let sleeper = ControlledCountdownSleep()
         let started = ContinuousClock.now
         var currentTime = started
@@ -69,12 +69,12 @@ final class RecordingCountdownTests: XCTestCase {
 
         let firstDeadline = await sleeper.nextDeadline()
         XCTAssertEqual(firstDeadline, started.advanced(by: .seconds(1)))
-        XCTAssertEqual(shown, [.one])
+        XCTAssertEqual(shown, [.three])
         // The main thread resumes after the entire original 3.5-second sequence was due.
         currentTime = started.advanced(by: .seconds(4))
         sleeper.resume()
 
-        let expectedPhases: [RecordingCountdown.Phase] = [.one, .two, .three, .start]
+        let expectedPhases: [RecordingCountdown.Phase] = [.three, .two, .one, .start]
         let expectedOffsets: [Duration] = [.seconds(5), .seconds(6), .milliseconds(6500)]
         let expectedHolds: [Duration] = [.seconds(1), .seconds(1), .milliseconds(500)]
         for index in expectedOffsets.indices {
@@ -87,12 +87,12 @@ final class RecordingCountdownTests: XCTestCase {
             sleeper.resume()
         }
         try await task.value
-        XCTAssertEqual(shown.map(\.displayText), ["1", "2", "3", "START"])
+        XCTAssertEqual(shown.map(\.displayText), ["3", "2", "1", "START"])
         XCTAssertTrue(recordingStarted)
     }
 
     func testCancellationDuringAnyPhaseNeverStartsRecording() async throws {
-        let expectedPhases: [RecordingCountdown.Phase] = [.one, .two, .three, .start]
+        let expectedPhases: [RecordingCountdown.Phase] = [.three, .two, .one, .start]
         for cancelIndex in expectedPhases.indices {
             let sleeper = ControlledCountdownSleep()
             let countdown = RecordingCountdown(sleepUntil: sleeper.sleep)
@@ -141,7 +141,7 @@ final class RecordingCountdownTests: XCTestCase {
     }
 
     func testSleepFailureDuringAnyPhaseDoesNotPermitRecording() async throws {
-        let expectedPhases: [RecordingCountdown.Phase] = [.one, .two, .three, .start]
+        let expectedPhases: [RecordingCountdown.Phase] = [.three, .two, .one, .start]
         for failureIndex in expectedPhases.indices {
             let sleeper = ControlledCountdownSleep()
             let countdown = RecordingCountdown(sleepUntil: sleeper.sleep)

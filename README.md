@@ -18,7 +18,7 @@ Horus is a native macOS screen recorder with an optional circular camera you can
 1. Open **Horus**. Camera, Microphone and Mac Audio start **On**.
 2. If multiple monitors are connected, choose a **Screen**. The menu shows up to three screens with their numbers and monitor names. With one monitor, Horus selects it automatically.
 3. Set the three switches and arrange your camera circle in the preview.
-4. Click **Record**, or press **⌘R** while Horus is active. The main window hides and a large **1 → 2 → 3 → START** countdown appears. The camera prepares during startup; the live circle appears when recording begins.
+4. Click **Record**, or press **⌘R** while Horus is active. The main window hides and a large **3 → 2 → 1 → START** countdown appears. The camera prepares during startup; the live circle appears when recording begins.
 5. Finish with **Stop**, the Horus menu bar controls, or **⌘R** after bringing Horus to the front.
 6. Find your MP4 in **Downloads**, or open it directly from Horus.
 

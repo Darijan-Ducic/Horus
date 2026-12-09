@@ -4,16 +4,16 @@ import Foundation
 @MainActor
 struct RecordingCountdown {
     enum Phase: String, CaseIterable {
-        case one = "1"
-        case two = "2"
         case three = "3"
+        case two = "2"
+        case one = "1"
         case start = "START"
 
         var displayText: String { rawValue }
         var duration: Duration { self == .start ? .milliseconds(500) : .seconds(1) }
         var statusText: String { self == .start ? "Starting…" : "Get ready… \(displayText)" }
         var accessibilityLabel: String {
-            self == .start ? "Recording starting" : "Recording start sequence, \(displayText) of 3"
+            self == .start ? "Recording starting" : "Recording starts in \(displayText)"
         }
     }
 
