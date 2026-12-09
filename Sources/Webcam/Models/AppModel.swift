@@ -56,7 +56,6 @@ final class AppModel: ObservableObject {
         engine.onFinished = { [weak self] url in
             self?.savedURL = url
             self?.overlay.hideRecordingControls()
-            self?.showStudio()
         }
         engine.onCaptureStopped = { [weak self] in
             // The writer has retained its final frame; release hardware before saving.
@@ -92,7 +91,6 @@ final class AppModel: ObservableObject {
                 Task { @MainActor [weak self] in
                     guard let self, self.engine.state == .idle, !self.preparing else { return }
                     self.releaseDisplayLock()
-                    self.showStudio()
                 }
             }
         }.store(in: &subscriptions)
@@ -433,7 +431,7 @@ final class AppModel: ObservableObject {
         camera.stop()
         overlay.hideRecordingControls()
         if engine.state == .idle { releaseDisplayLock() }
-        showStudio()
+        if pendingStart != nil { showStudio() }
     }
 
     func showStudio() {

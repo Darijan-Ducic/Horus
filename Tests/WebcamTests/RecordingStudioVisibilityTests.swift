@@ -5,6 +5,18 @@ import XCTest
 
 @MainActor
 final class RecordingStudioVisibilityTests: XCTestCase {
+    func testFinishingRecordingKeepsStudioClosedAndStoresSavedURL() throws {
+        let model = AppModel()
+        defer { model.shutdown() }
+        model.reopenStudio = { XCTFail("Saving a recording must not reopen Studio.") }
+        let url = URL(fileURLWithPath: "/tmp/Horus-test-recording.mp4")
+
+        let onFinished = try XCTUnwrap(model.engine.onFinished)
+        onFinished(url)
+
+        XCTAssertEqual(model.savedURL, url)
+    }
+
     func testRecordHidesStudioSynchronouslyAndImmediateStopRestoresSameWindowAndPreferences() async throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: CGRect(x: -10_000, y: -10_000, width: 380, height: 405),
